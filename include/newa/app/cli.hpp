@@ -10,7 +10,7 @@
 namespace newa {
 
 struct CliOptions {
-  enum class Mode { Learn, Monitor, Replay, BaselineDiff, Query };
+  enum class Mode { Learn, Monitor, Replay, BaselineDiff, Query, Scenario };
 
   Mode mode = Mode::Monitor;
   Config config;
@@ -35,6 +35,10 @@ struct CliOptions {
   std::uint64_t query_until_ms = 0U;
   std::size_t query_limit = 100U;
   std::string query_output;
+  std::string scenario_name;
+  std::string scenario_output_dir;
+  std::uint64_t scenario_start_us = 1000000ULL;
+  bool scenario_list = false;
   std::vector<std::string> interfaces;
   std::vector<std::uint16_t> channels;
   std::vector<std::string> learn_ssids;

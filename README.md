@@ -38,6 +38,7 @@
 - [Baselines](#baselines)
 - [Alerts and JSONL output](#alerts-and-jsonl-output)
 - [Alert history and query](#alert-history-and-query)
+- [Scenario generator](#scenario-generator)
 - [Detection rules](#detection-rules)
 - [Architecture for geeks](#architecture-for-geeks)
 - [Parser coverage](#parser-coverage)
@@ -119,7 +120,7 @@ There is no cloud service, account, external reputation lookup, or outbound netw
 
 ## Status
 
-Phase 3A wraps the complete passive Phase 1/2A/2B/2C core in CI and release automation. Runtime behavior is unchanged from Phase 2C:
+Phase 3B extends the passive Phase 1/2A/2B/2C/3A core with deterministic offline scenario generation. Runtime capture and detection behavior is unchanged from Phase 2C:
 
 | Area | Included now |
 |---|---|
@@ -137,13 +138,14 @@ Phase 3A wraps the complete passive Phase 1/2A/2B/2C core in CI and release auto
 | Sandbox | Opt-in libseccomp allowlist; default `EPERM`, `PR_SET_NO_NEW_PRIVS`, `TSYNC` across worker threads |
 | Configuration | Auto-discovery, CLI > env > YAML precedence, per-mode validation, validated `SIGHUP` reload |
 | Output | Console view (stderr with JSONL stdout) + JSON Lines file/stdout + SQLite query/export |
-| CLI | `learn`, `monitor`, `replay`, `baseline-diff`, `query`, `--db`, `--history`, `--history-max-rows`, `--sandbox`, `--dry-run`, `--json-log`, `--raw-macs`, `--min-severity`, `--rules`, `--evidence` |
-| Delivery | GitHub Actions CI matrix, sanitizers, coverage, sandboxed CLI smoke checks, tag-driven releases |
+| Scenario generation | Ten fixed offline captures with generated baseline and manifest; deterministic from `--start-us` |
+| CLI | `learn`, `monitor`, `replay`, `baseline-diff`, `query`, `scenario`, `--db`, `--history`, `--history-max-rows`, `--sandbox`, `--dry-run`, `--json-log`, `--raw-macs`, `--min-severity`, `--rules`, `--evidence` |
+| Delivery | GitHub Actions CI matrix, sanitizers, coverage, sandboxed CLI smoke checks, scenario generation/replay smoke check, tag-driven releases |
 | Policies | `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, issue and PR templates |
 | Docs | `docs/ARCHITECTURE.md`, `docs/SCHEMA.md`, `docs/RELEASING.md`, `config/rules.example.yaml`, `CHANGELOG.md` |
-| Tests | GoogleTest suite (78 tests) plus a real pcap golden replay |
+| Tests | GoogleTest suite (85 tests), real pcap golden replay, and generated scenario replay checks |
 
-Not included yet: scenario generator, dashboard, and packaging.
+Not included yet: dashboard and packaging.
 
 The alert JSON schema remains `1.0`; Phase 2A filled existing `trust_score` and `evidence_ref` fields instead of adding new ones. The SQLite database has its own `history_schema = 1` metadata key and stores only those same alert fields — no frame payloads or credentials.
 
@@ -361,12 +363,13 @@ Available subcommands:
 | `replay` | Deterministic offline analysis of a `.pcap`/`.pcapng` capture |
 | `baseline-diff` | Compare two baseline JSON files |
 | `query` | Query or export alerts from the SQLite history database |
+| `scenario` | Generate deterministic offline pcap scenarios for testing and documentation |
 
 `--version` works anywhere. `--help-all` shows help for every subcommand.
 
 ### Common options
 
-These are accepted by `learn`, `monitor`, `replay`, `baseline-diff`, and `query`.
+These are accepted by `learn`, `monitor`, `replay`, `baseline-diff`, and `query`. `scenario` is a standalone file-writing mode: it does not use the runtime configuration, interfaces, or sandbox options below, but it does accept the verbosity flags; see [Scenario generator](#scenario-generator).
 
 | Option | Meaning |
 |---|---|
@@ -412,6 +415,11 @@ These are accepted by `learn`, `monitor`, `replay`, `baseline-diff`, and `query`
 | `query` | `--output PATH` | Write results to a file, or `-` for stdout. |
 | `query` | `--json` | Emit versioned JSON Lines records. |
 | `query` | `--count` | Print only the number of matching alerts. |
+| `scenario` | `--list` | List all scenario names and exit. |
+| `scenario` | `--name NAME` | Scenario to generate. Required unless `--list` is used. |
+| `scenario` | `--output-dir DIR` | Directory for the generated pcap, baseline, and manifest. Required. |
+| `scenario` | `--start-us N` | Timestamp of the first packet in microseconds. Default 1000000. |
+| `scenario` | `-v, --verbose` / `-q, --quiet` | Adjust log verbosity; `--verbose` is repeatable. |
 
 `--json` and `--count` cannot be combined. Query results are ordered newest first by timestamp and alert ID.
 
@@ -462,6 +470,14 @@ Export the last 100 high/critical alerts as JSONL:
 ./build/Release/notevilwifianymore query \
   --db /tmp/alerts.sqlite --limit 100 --severity HIGH --json \
   --output /tmp/high-alerts.jsonl
+```
+
+Generate a deterministic mixed-attack capture:
+
+```bash
+./build/Release/notevilwifianymore scenario --list
+./build/Release/notevilwifianymore scenario \
+  --name mixed --output-dir /tmp/newa-scenario --start-us 2000000
 ```
 
 ---
@@ -837,6 +853,46 @@ Filters are combinable: `--rule` (repeatable), `--severity`, `--bssid`, `--ssid`
 `query --json` writes only JSON Lines records to stdout; the banner, logs, and summary go to stderr. Exported records use the unchanged alert schema `1.0`, so they are directly comparable with `json_log` output. See [docs/SCHEMA.md](docs/SCHEMA.md#sqlite-history-schema-1) for the table layout.
 
 All filter values are bound as SQLite parameters rather than interpolated into SQL. Filter strings are treated literally, so values such as `x' OR 1=1 --` cannot alter the query.
+
+---
+
+## Scenario generator
+
+Phase 3B adds an offline generator for repeatable test captures. It writes files only: it does not open a radio, call `pcap_open_live()`, touch nl80211, inject frames, replay traffic onto a channel, or transmit in any way. Timestamps come only from `--start-us`; no wall clock or randomness is used. Re-running the same name and start timestamp produces byte-identical files.
+
+```bash
+./build/Release/notevilwifianymore scenario --list
+
+./build/Release/notevilwifianymore scenario \
+  --name mixed \
+  --output-dir /tmp/newa-scenario \
+  --start-us 2000000
+```
+
+Each run creates `<name>.pcap`, `<name>.baseline.json`, and `<name>.manifest.json` in the output directory. The capture uses classic pcap link type `127` (radiotap), and the generated baseline is learned only from frames explicitly marked as baseline sources; attack frames are excluded so replay can detect them. The manifest records the scenario, description, generator, link type, start timestamp, frame count, baseline AP count, output filenames, and target rules. See [docs/SCHEMA.md](docs/SCHEMA.md#scenario-manifest-schema-1) for the manifest fields.
+
+| Scenario | What it exercises |
+|---|---|
+| `benign` | Known, healthy AP traffic; expected to produce no alerts |
+| `evil-twin` | Stronger unknown AP claims the learned protected SSID |
+| `security-downgrade` | Unknown AP offers the learned SSID with weaker security |
+| `unexpected-channel` | Learned BSSID appears on a frequency outside its baseline |
+| `fingerprint-mismatch` | Learned BSSID changes its IE fingerprint |
+| `sequence-anomaly` | One BSSID emits interleaved, backward-stepping sequence numbers |
+| `karma` | One BSSID answers probes for many distinct SSIDs |
+| `beacon-flood` | Many unique BSSIDs and SSIDs beacon at one instant |
+| `deauth` | Broadcast deauth, targeted burst, and rogue AP on the learned SSID |
+| `mixed` | All attack scenarios in one capture; targets all ET-001..ET-008 and DA-001..DA-005 rules |
+
+Verify a generated scenario with the same offline replay path used for real captures:
+
+```bash
+./build/Release/notevilwifianymore replay \
+  -r /tmp/newa-scenario/mixed.pcap \
+  --baseline /tmp/newa-scenario/mixed.baseline.json
+```
+
+The `benign` scenario should emit no alerts; `mixed` should emit alerts for every rule in its manifest. Generated files are test artefacts and are intentionally not committed as fixtures unless a golden capture is explicitly added.
 
 ---
 
@@ -1266,7 +1322,7 @@ Run the full suite:
 ctest --test-dir build/Release --output-on-failure
 ```
 
-Expected result in the verified build: **78/78 tests passed**.
+Expected result in the verified build: **85/85 tests passed**.
 
 CI runs the same suite on GCC/Clang Debug/Release builds, then runs ASan, UBSan, TSan, coverage, and sandboxed CLI smoke-check jobs. See [docs/RELEASING.md](docs/RELEASING.md#ci-workflow) for details.
 
@@ -1291,6 +1347,8 @@ Smoke checks:
 ./build/Release/notevilwifianymore monitor --dry-run -i wlan1
 ./build/Release/notevilwifianymore baseline-diff --left old.json --right new.json
 ./build/Release/notevilwifianymore query --db /tmp/alerts.sqlite --json
+./build/Release/notevilwifianymore scenario --list
+./build/Release/notevilwifianymore scenario --name benign --output-dir /tmp/newa-smoke
 ```
 
 Expected version output:
@@ -1299,7 +1357,7 @@ Expected version output:
 notEvilWifianymore 0.1.0 (passive 802.11 WIDS)
 ```
 
-The test suite covers radiotap alignment and extended bitmaps, 802.11 header/fixed-body parsing, IE/security fingerprinting (including real big-endian RSN AKM selectors), all 13 detectors, baseline save/load/indexing/clock estimation, alert dedup/cooldown/rate limiting, YAML/environment/CLI precedence, rule overrides, case-insensitive severities, privacy pseudonyms, explainable trust scoring, bounded evidence pcap artefacts, stderr console routing, mode-specific validation, SQLite insert/query/count/prune, read-only and schema-error handling, bounded sinks, history config/CLI options, sandbox config/CLI options, opt-in enforcement in a child process, and an end-to-end pcap golden replay.
+The test suite covers radiotap alignment and extended bitmaps, 802.11 header/fixed-body parsing, IE/security fingerprinting (including real big-endian RSN AKM selectors), all 13 detectors, baseline save/load/indexing/clock estimation, alert dedup/cooldown/rate limiting, YAML/environment/CLI precedence, rule overrides, case-insensitive severities, privacy pseudonyms, explainable trust scoring, bounded evidence pcap artefacts, stderr console routing, mode-specific validation, SQLite insert/query/count/prune, read-only and schema-error handling, bounded sinks, history config/CLI options, sandbox config/CLI options, opt-in enforcement in a child process, an end-to-end pcap golden replay, deterministic scenario generation, generated baseline/manifest validation, benign zero-alert replay, and mixed-scenario replay across all documented rules.
 
 ---
 
@@ -1401,11 +1459,11 @@ capsh --print | grep -E 'cap_net_(raw|admin)'
 
 ## Roadmap
 
-Phase 3A adds CI, release automation, and community policy without changing the passive detection core. Later phases are expected to add:
+Phase 3B adds the deterministic offline scenario generator and expands CI smoke checks without changing the passive detection core. Later phases are expected to add:
 
-- Deterministic scenario generator and larger regression captures.
+- Larger golden regression captures and additional scenario variants.
 - Web dashboard / SIEM adapter.
-- Packaging for common distributions.
+- Packaging for common distributions and service units/man pages.
 
 Non-goals remain constant: no TX, no injection, no credential recovery, no offensive tooling.
 

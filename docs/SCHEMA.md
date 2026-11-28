@@ -116,7 +116,49 @@ Retention is bounded by `history.max_rows`. Pruning deletes rows beyond that cei
 
 The baseline schema is also unchanged. A baseline contains `schema_version`, `generated_at`, and `access_points`. Each access point records BSSID, SSID, frequencies/channels, security, fingerprint, features, RSSI range, beacon count, TSF clock estimate, mobility domain, vendor OUIs, hidden flag, and PMF capability/requirement.
 
-The baseline is an input to passive comparison. It is not modified during monitoring; only `learn` writes it.
+The baseline is an input to passive comparison. It is not modified during monitoring; `learn` writes operational baselines, and the Phase 3B offline scenario generator writes a generated baseline for test captures.
+
+## Scenario manifest schema `1`
+
+Phase 3B writes one JSON manifest per generated offline scenario. It describes artefacts that were produced locally; it does not describe live capture state and has no radio, network, credential, or payload fields.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `manifest_schema` | string | Manifest layout version, currently `"1"` |
+| `generator` | string | Generator identifier, currently `"notEvilWifianymore"` |
+| `scenario` | string | Scenario name such as `benign` or `mixed` |
+| `description` | string | Short human-readable description of the scenario |
+| `link_type` | integer | Classic pcap data link type; generated captures use `127` (radiotap) |
+| `start_timestamp_us` | integer | Exact first-packet timestamp requested through `--start-us` |
+| `frame_count` | integer | Number of packets in the generated pcap |
+| `baseline_ap_count` | integer | Number of access points learned from frames marked `baseline_source` |
+| `files.pcap` | string | Relative generated pcap filename |
+| `files.baseline` | string | Relative generated baseline JSON filename |
+| `files.manifest` | string | Relative manifest filename |
+| `target_rules` | array of strings | Rule IDs the scenario is intended to exercise, e.g. `ET-001` or `DA-005` |
+
+Generated baselines use baseline JSON schema `1.0`. Only frames marked as baseline sources are passed to the learner; attack frames are excluded so replaying the generated pcap against the generated baseline exercises the documented detectors.
+
+Example manifest:
+
+```json
+{
+  "manifest_schema": "1",
+  "generator": "notEvilWifianymore",
+  "scenario": "benign",
+  "description": "Only known, healthy AP traffic; intended to produce no alerts.",
+  "link_type": 127,
+  "start_timestamp_us": 1000000,
+  "frame_count": 2,
+  "baseline_ap_count": 1,
+  "files": {
+    "pcap": "benign.pcap",
+    "baseline": "benign.baseline.json",
+    "manifest": "benign.manifest.json"
+  },
+  "target_rules": []
+}
+```
 
 ## Golden fixture note
 

@@ -2,6 +2,31 @@
 
 All notable changes to `notEvilWifianymore` are documented here. The project follows semantic versioning for the package version; phase headings describe increments within `0.1.0`.
 
+## Phase 3B - 2026-11-28
+
+Deterministic offline scenario generation for regression testing and documentation. No live-capture, radio, or detector behavior changed.
+
+### Added
+
+- `newa::scenario` module with ten fixed scenarios: `benign`, `evil-twin`, `security-downgrade`, `unexpected-channel`, `fingerprint-mismatch`, `sequence-anomaly`, `karma`, `beacon-flood`, `deauth`, and `mixed`.
+- Top-level `scenario` subcommand with `--list`, `--name`, `--output-dir`, and `--start-us`. It skips config discovery, sandbox preparation, signal handlers, and the live banner because generation is file-only.
+- Generated `<name>.pcap`, `<name>.baseline.json`, and `<name>.manifest.json` artefacts. Captures use radiotap link type `127`; baselines are learned only from frames marked as baseline sources.
+- Scenario manifest schema `1` with generator, scenario, description, filenames, link type, start timestamp, frame count, baseline AP count, and target rule IDs.
+- Seven GoogleTest cases covering name parsing, generation of every scenario, byte-level determinism, baseline-source exclusion, benign zero-alert replay, mixed replay across all target rules, and CLI parsing.
+- Documentation for scenario usage and manifest fields in `README.md`, `docs/ARCHITECTURE.md`, `docs/SCHEMA.md`, and `docs/RELEASING.md`, plus a CI smoke check that generates and replays a mixed capture.
+
+### Changed
+
+- Expected test count increased from 78 to 85.
+- CI smoke tests now include offline scenario generation and replay in addition to existing sandboxed CLI checks.
+
+### Non-goals
+
+- No TX, injection, live replay generation, deauthentication generation, credential cracking, or payload parsing was added.
+- Scenario generation never opens a radio, uses live pcap capture, calls nl80211, reads the wall clock, or uses randomness.
+- Alert schema `1.0`, baseline schema `1.0`, history schema `1`, and live detector behavior are unchanged.
+- Dashboard and packaging remain future phases.
+
 ## Phase 3A - 2026-11-28
 
 Delivery automation and repository policy for the passive WIDS. No runtime behavior or radio capability changed.

@@ -116,6 +116,64 @@ jobs:
           printf 'sandboxed replay alerts: %s\n' "$(wc -l < "$tmp_dir/alerts.jsonl")"
           printf 'sandboxed query alerts: %s\n' "$(wc -l < "$tmp_dir/query.jsonl")"
 
+  scenario-smoke:
+    name: Offline scenario smoke
+    runs-on: ubuntu-24.04
+    env:
+      CC: gcc
+      CXX: g++
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config \
+            libpcap-dev libnl-3-dev libnl-genl-3-dev libyaml-cpp-dev \
+            nlohmann-json3-dev libsqlite3-dev libseccomp-dev \
+            libgtest-dev libspdlog-dev
+
+      - name: Configure and build
+        run: |
+          cmake --preset Release
+          cmake --build --preset Release --parallel
+
+      - name: Generate and replay deterministic scenario
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="build/Release/notevilwifianymore"
+          tmp_dir="${RUNNER_TEMP}/newa-scenario-smoke"
+          rm -rf "$tmp_dir"
+
+          "$binary" scenario --list | tee "$tmp_dir-list.txt"
+          grep -q '^mixed ' "$tmp_dir-list.txt"
+
+          "$binary" scenario \
+            --name mixed \
+            --output-dir "$tmp_dir" \
+            --start-us 2000000 > "$tmp_dir-generate.log" 2>&1
+          test -s "$tmp_dir/mixed.pcap"
+          test -s "$tmp_dir/mixed.baseline.json"
+          test -s "$tmp_dir/mixed.manifest.json"
+          grep -q '"manifest_schema": "1"' "$tmp_dir/mixed.manifest.json"
+          grep -q '"start_timestamp_us": 2000000' "$tmp_dir/mixed.manifest.json"
+
+          "$binary" replay \
+            -r "$tmp_dir/mixed.pcap" \
+            --baseline "$tmp_dir/mixed.baseline.json" \
+            --json-log > "$tmp_dir/alerts.jsonl" 2> "$tmp_dir/replay.log"
+          test -s "$tmp_dir/alerts.jsonl"
+
+          for rule in ET-001 ET-002 ET-003 ET-004 ET-005 ET-006 ET-007 ET-008 \
+                      DA-001 DA-002 DA-003 DA-004 DA-005; do
+            grep -q "\"rule\":\"${rule}\"" "$tmp_dir/alerts.jsonl"
+          done
+
+          printf 'scenario replay alerts: %s\n' "$(wc -l < "$tmp_dir/alerts.jsonl")"
+
   sanitizers:
     name: Sanitizer / ${{ matrix.sanitizer }}
     runs-on: ubuntu-24.04

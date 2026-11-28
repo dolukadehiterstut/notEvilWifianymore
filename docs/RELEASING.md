@@ -1,6 +1,6 @@
 # Releasing and CI
 
-Phase 3A adds continuous integration and tag-driven release automation around the passive WIDS. It does not change runtime behavior or the project's receive-only boundary.
+Phase 3A adds continuous integration and tag-driven release automation around the passive WIDS. Phase 3B adds offline scenario generation and a generation/replay smoke check. Neither changes runtime behavior or the project's receive-only boundary.
 
 ## CI workflow
 
@@ -10,6 +10,7 @@ Phase 3A adds continuous integration and tag-driven release automation around th
 |---|---|
 | `build-test` | GCC/Clang × Debug/Release matrix using CMake presets and the full `ctest` suite |
 | `seccomp-smoke` | `--version`, `monitor --dry-run`, `baseline-diff`, offline `replay`, and `query` with `--sandbox` enabled |
+| `scenario-smoke` | Offline `scenario --list`, `scenario --name mixed`, and replay of the generated mixed capture |
 | `sanitizers` | ASan, UBSan, and TSan builds and tests |
 | `coverage` | GCov/LCOV data collection, filtered report, and workflow artifact upload |
 
@@ -19,7 +20,7 @@ All builds use the project's strict warning flags. Secrets are not required by C
 
 - Package version: `project(... VERSION ...)` in `CMakeLists.txt`.
 - Human-facing phase history: `CHANGELOG.md`.
-- Alert schema: `1.0`; baseline schema: `1.0`; SQLite history schema: `1`.
+- Alert schema: `1.0`; baseline schema: `1.0`; SQLite history schema: `1`; scenario manifest schema: `1`.
 
 A release tag must be `v` plus the exact CMake project version, for example `v0.1.0`. The release workflow verifies this before publishing.
 
@@ -61,6 +62,15 @@ ctest --test-dir build/Release --output-on-failure
   --baseline tests/fixtures/baseline.json \
   --sandbox \
   --json-log
+
+rm -rf /tmp/newa-scenario-smoke
+./build/Release/notevilwifianymore scenario \
+  --name mixed \
+  --output-dir /tmp/newa-scenario-smoke \
+  --start-us 2000000
+./build/Release/notevilwifianymore replay \
+  -r /tmp/newa-scenario-smoke/mixed.pcap \
+  --baseline /tmp/newa-scenario-smoke/mixed.baseline.json
 ```
 
 ## Recovery

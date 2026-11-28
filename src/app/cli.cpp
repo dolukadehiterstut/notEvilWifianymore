@@ -11,6 +11,7 @@
 #include <CLI/CLI.hpp>
 
 #include "newa/core/types.hpp"
+#include "newa/scenario/scenario.hpp"
 
 namespace newa {
 
@@ -163,7 +164,8 @@ bool load_effective_config(const CliOptions& options, Config& config, std::strin
 }
 
 std::vector<std::string> validate_for_mode(CliOptions::Mode mode, const Config& config) {
-  if (mode == CliOptions::Mode::BaselineDiff || mode == CliOptions::Mode::Query) {
+  if (mode == CliOptions::Mode::BaselineDiff || mode == CliOptions::Mode::Query ||
+      mode == CliOptions::Mode::Scenario) {
     return {};
   }
   if (mode == CliOptions::Mode::Replay) {
@@ -192,6 +194,8 @@ bool parse_cli(int argc, char* argv[], CliOptions& options, std::string& error) 
   auto* replay = app.add_subcommand("replay", "Deterministic offline .pcap/.pcapng analysis");
   auto* diff = app.add_subcommand("baseline-diff", "Compare two baseline JSON files");
   auto* query = app.add_subcommand("query", "Query or export SQLite alert history");
+  auto* scenario =
+      app.add_subcommand("scenario", "Generate deterministic offline PCAP scenarios");
 
   auto add_common = [&](CLI::App* command) {
     command->add_option("-i,--interface", options.interfaces,
@@ -259,6 +263,17 @@ bool parse_cli(int argc, char* argv[], CliOptions& options, std::string& error) 
   query->add_flag("--json", options.query_json, "Emit versioned JSON Lines records");
   query->add_flag("--count", options.query_count, "Print only the matching alert count");
 
+  scenario->add_flag("--list", options.scenario_list, "List scenario names and exit");
+  scenario->add_option("--name", options.scenario_name,
+                       "Scenario to generate (see scenario --list)");
+  scenario->add_option("--output-dir", options.scenario_output_dir,
+                       "Directory for the generated pcap, baseline and manifest");
+  scenario->add_option("--start-us", options.scenario_start_us,
+                       "First packet timestamp in microseconds (default 1000000)");
+  scenario->add_flag("-v,--verbose", options.verbose_count,
+                     "Increase log verbosity (repeatable)");
+  scenario->add_flag("-q,--quiet", options.quiet, "Reduce log verbosity");
+
   try {
     app.parse(argc, argv);
   } catch (const CLI::ParseError& parse_error) {
@@ -280,11 +295,39 @@ bool parse_cli(int argc, char* argv[], CliOptions& options, std::string& error) 
     options.mode = CliOptions::Mode::BaselineDiff;
   } else if (query->parsed()) {
     options.mode = CliOptions::Mode::Query;
+  } else if (scenario->parsed()) {
+    options.mode = CliOptions::Mode::Scenario;
   } else if (monitor->parsed()) {
     options.mode = CliOptions::Mode::Monitor;
   }
 
   options.verbosity = options.verbose_count - (options.quiet ? 1 : 0);
+  if (options.mode == CliOptions::Mode::Scenario) {
+    // Generation is offline-only: do not discover, load or validate a runtime
+    // config, and do not require capture interfaces or privileges.
+    options.config = Config{};
+    options.config_source.clear();
+    if (options.scenario_list) {
+      if (!options.scenario_name.empty() || !options.scenario_output_dir.empty()) {
+        error = "scenario --list cannot be combined with --name or --output-dir";
+        return false;
+      }
+      return true;
+    }
+    if (options.scenario_name.empty()) {
+      error = "scenario requires --name (or use --list)";
+      return false;
+    }
+    scenario::Kind kind = scenario::Kind::Mixed;
+    if (!scenario::parse_name(options.scenario_name, kind, &error)) {
+      return false;
+    }
+    if (options.scenario_output_dir.empty()) {
+      error = "scenario requires --output-dir";
+      return false;
+    }
+    return true;
+  }
   if (options.mode == CliOptions::Mode::Query) {
     if (!options.query_severity_text.empty()) {
       Severity parsed = Severity::Info;

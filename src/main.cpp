@@ -31,6 +31,7 @@
 #include "newa/output/console.hpp"
 #include "newa/output/jsonl.hpp"
 #include "newa/parse/frame.hpp"
+#include "newa/scenario/scenario.hpp"
 
 namespace {
 
@@ -430,6 +431,45 @@ int run_replay(const newa::CliOptions& options) {
   return 0;
 }
 
+int run_scenario(const newa::CliOptions& options) {
+  std::string error;
+  if (options.scenario_list) {
+    for (const std::string& name : newa::scenario::available_names()) {
+      newa::scenario::Kind kind = newa::scenario::Kind::Mixed;
+      if (!newa::scenario::parse_name(name, kind, &error)) {
+        newa::log_error("{}", error);
+        return 1;
+      }
+      std::cout << name << "  " << newa::scenario::description(kind) << '\n';
+    }
+    return 0;
+  }
+
+  newa::scenario::Kind kind = newa::scenario::Kind::Mixed;
+  if (!newa::scenario::parse_name(options.scenario_name, kind, &error)) {
+    newa::log_error("{}", error);
+    return 1;
+  }
+  newa::scenario::Options scenario_options;
+  scenario_options.kind = kind;
+  scenario_options.start_us = options.scenario_start_us;
+
+  newa::scenario::Result result;
+  if (!newa::scenario::generate(scenario_options, options.scenario_output_dir, result,
+                                &error)) {
+    newa::log_error("scenario generation failed: {}", error);
+    return 1;
+  }
+
+  std::cout << "Generated scenario '" << result.name << "': " << result.description << '\n'
+            << "  capture:  " << result.pcap_path << '\n'
+            << "  baseline: " << result.baseline_path << '\n'
+            << "  manifest: " << result.manifest_path << '\n'
+            << "  frames:   " << result.frame_count << " (baseline APs: "
+            << result.baseline_ap_count << ")\n";
+  return 0;
+}
+
 int run_baseline_diff(const newa::CliOptions& options) {
   if (!activate_sandbox(options)) {
     return 1;
@@ -577,37 +617,44 @@ int main(int argc, char* argv[]) {
   log_config.syslog = options.syslog;
   log_config.file = options.config.log_file;
   newa::Log::initialize(log_config);
-  if (!options.config_source.empty()) {
-    newa::log_info("configuration source: {}", options.config_source);
-  }
-  install_signal_handlers();
 
-  if (options.dry_run) {
-    const auto validation = newa::validate_for_mode(options.mode, options.config);
-    if (validation.empty()) {
-      std::cerr << "Configuration OK (interfaces: " << options.config.interfaces.size()
-                << ", baseline: " << options.config.baseline_path
-                << ", dwell: " << options.config.dwell_ms
-                << " ms, history: " << (options.config.history.enabled ? "on" : "off")
-                << " (" << options.config.database_path
-                << ", max_rows=" << options.config.history.max_rows << ")"
-                << ", sandbox: " << (options.config.sandbox.enabled ? "on" : "off")
-                << ", source: " << options.config_source << ")\n";
-      return 0;
-    }
-    for (const auto& item : validation) {
-      std::cerr << "Configuration error: " << item << '\n';
-    }
-    return 2;
-  }
-
-  if (!newa::prepare_sandbox(options.config.sandbox, &error)) {
-    newa::log_error("sandbox preparation failed: {}", error);
-    return 1;
-  }
-
-  print_banner();
   try {
+    // Scenario generation is a file-writing mode. It must not inherit config
+    // discovery, sandbox setup, signal handlers, or the live-capture banner.
+    if (options.mode == newa::CliOptions::Mode::Scenario) {
+      return run_scenario(options);
+    }
+
+    if (!options.config_source.empty()) {
+      newa::log_info("configuration source: {}", options.config_source);
+    }
+    install_signal_handlers();
+
+    if (options.dry_run) {
+      const auto validation = newa::validate_for_mode(options.mode, options.config);
+      if (validation.empty()) {
+        std::cerr << "Configuration OK (interfaces: " << options.config.interfaces.size()
+                  << ", baseline: " << options.config.baseline_path
+                  << ", dwell: " << options.config.dwell_ms
+                  << " ms, history: " << (options.config.history.enabled ? "on" : "off")
+                  << " (" << options.config.database_path
+                  << ", max_rows=" << options.config.history.max_rows << ")"
+                  << ", sandbox: " << (options.config.sandbox.enabled ? "on" : "off")
+                  << ", source: " << options.config_source << ")\n";
+        return 0;
+      }
+      for (const auto& item : validation) {
+        std::cerr << "Configuration error: " << item << '\n';
+      }
+      return 2;
+    }
+
+    if (!newa::prepare_sandbox(options.config.sandbox, &error)) {
+      newa::log_error("sandbox preparation failed: {}", error);
+      return 1;
+    }
+
+    print_banner();
     switch (options.mode) {
       case newa::CliOptions::Mode::Learn:
         return run_learn(options);
@@ -619,6 +666,8 @@ int main(int argc, char* argv[]) {
         return run_baseline_diff(options);
       case newa::CliOptions::Mode::Query:
         return run_query(options);
+      case newa::CliOptions::Mode::Scenario:
+        return run_scenario(options);
     }
   } catch (const std::exception& exception) {
     newa::log_error("fatal: {}", exception.what());

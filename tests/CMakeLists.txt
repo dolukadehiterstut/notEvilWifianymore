@@ -10,7 +10,8 @@ add_executable(newa_tests
   test_phase2a.cpp
   test_sqlite_history.cpp
   test_seccomp.cpp
-  test_pcap.cpp)
+  test_pcap.cpp
+  test_scenario.cpp)
 
 target_include_directories(newa_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(newa_tests PRIVATE

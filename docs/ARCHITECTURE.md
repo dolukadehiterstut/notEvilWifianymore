@@ -1,13 +1,14 @@
-# Architecture and Phase 2C decisions
+# Architecture and Phase 3B decisions
 
 This document describes the runtime architecture of `notEvilWifianymore` and records the defensive interpretation chosen where the Phase 2A/2B requirements were ambiguous.
 
 ## Scope and invariants
 
-`notEvilWifianymore` is a receive-only 802.11 WIDS. The Phase 2A hardening, Phase 2B history layer, and Phase 2C sandbox keep these invariants:
+`notEvilWifianymore` is a receive-only 802.11 WIDS. The Phase 2A hardening, Phase 2B history layer, Phase 2C sandbox, Phase 3A delivery automation, and Phase 3B offline scenario generator keep these invariants:
 
-- There is no transmit path. The process never injects frames, generates replay traffic, sends deauthentication or disassociation frames, probes networks, or cracks credentials.
-- Parsers consume captured bytes; they never synthesize frames. Evidence writing copies already-captured bytes into a pcap container.
+- There is no transmit path. The process never injects frames, generates live replay traffic, sends deauthentication or disassociation frames, probes networks, or cracks credentials.
+- Parsers consume captured bytes; they never synthesize frames for live analysis. Evidence writing copies already-captured bytes into a pcap container.
+- The offline scenario generator writes synthetic bytes into pcap files for tests. It never opens a radio, calls `pcap_open_live()`, touches nl80211, or emits frames on a channel.
 - The application does not interpret or log data-payload contents such as credentials.
 - All externally supplied limits are validated before they affect detection, alerting, or evidence retention.
 - The alert JSON schema remains `"1.0"`. New information is expressed through existing fields.
@@ -56,6 +57,7 @@ Precedence is therefore **CLI > environment > YAML > built-in defaults**. CLI-bo
 `validate_for_mode()` differs by mode:
 
 - `baseline-diff` and `query` skip interface validation.
+- `scenario` skips configuration discovery and validation entirely because it only writes files.
 - `replay` substitutes a temporary `offline-replay` interface name for validation, so `-i` is not required.
 - `learn` and `monitor` require at least one interface.
 
@@ -195,17 +197,25 @@ Decision: **replay does not require a capture interface.**
 
 CLI11 parses `-r/--read` as required for `replay`. Validation temporarily supplies `offline-replay` when `interfaces` is empty. The actual replay path uses `pcap_open_offline()` directly, accepts radiotap link type `127` and raw 802.11 link type `105`, skips packets larger than `kMaxPacketBytes`, and records the pcap link type so evidence frames match their container.
 
+## Scenario generator decisions
+
+Decision: **scenario generation is deterministic, offline-only, and uses the same parser/detector pipeline when replayed.**
+
+`newa::scenario::generate()` builds a fixed packet sequence in memory from the selected `Kind`, the `--start-us` timestamp, and reviewed constants. It writes a classic pcap file with link type `127`, a baseline JSON learned only from packets marked `baseline_source`, and a schema-`1` manifest. Attack packets are deliberately excluded from baseline learning so `replay` can validate the matching detectors. No random source, wall clock, radio state, live pcap handle, or nl80211 operation participates in generation.
+
+The top-level `scenario` subcommand is dispatched before signal-handler installation, sandbox preparation, and the live banner. It deliberately does not discover, load, or validate a runtime configuration; the output directory and timestamp are the only environment-dependent inputs. The `mixed` scenario emits frames that cover ET-001..ET-008 and DA-001..DA-005, while `benign` is expected to emit no alerts.
+
 ## Non-goals and threat model
 
 The detector treats observed frames as untrusted input. Parsers reject truncated, malformed, or unknown fields instead of guessing; malformed frames are counted, not alerted on. Configuration and rules files are trusted operator input but are still validated so a typo cannot silently weaken detection.
 
 Out of scope and intentionally absent:
 
-- any frame transmission, injection, active scanning, deauthentication generation, or replay generation
+- any frame transmission, injection, active scanning, live replay generation, or deauthentication generation
 - credential cracking or payload/content decoding
 - external reputation services or network calls
 - dashboard and packaging
 
 ## Test coverage
 
-Phase 2A added focused tests for rule loading and validation, override application, YAML defaults, CLI/environment/YAML precedence, mode-specific validation, config discovery, privacy pseudonyms, trust scoring, evidence pcap writing, pipeline enrichment, and stderr console routing. Phase 2B adds SQLite round-trip and field-preservation checks, filter/count/prune coverage, read-only and schema-version rejection, bounded sink retention, history config/environment loading, and query CLI parsing. Phase 2C adds sandbox config/environment/CLI precedence, opt-in no-op behavior, and a forked child that verifies allowed file/netlink calls still work while `AF_INET` sockets and `execve` return `EPERM`. The pcap golden fixture was refreshed intentionally in Phase 2A to reflect pseudonymous client addresses, real trust scores, and empty evidence references; Phases 2B and 2C do not change it.
+Phase 2A added focused tests for rule loading and validation, override application, YAML defaults, CLI/environment/YAML precedence, mode-specific validation, config discovery, privacy pseudonyms, trust scoring, evidence pcap writing, pipeline enrichment, and stderr console routing. Phase 2B adds SQLite round-trip and field-preservation checks, filter/count/prune coverage, read-only and schema-version rejection, bounded sink retention, history config/environment loading, and query CLI parsing. Phase 2C adds sandbox config/environment/CLI precedence, opt-in no-op behavior, and a forked child that verifies allowed file/netlink calls still work while `AF_INET` sockets and `execve` return `EPERM`. Phase 3B adds scenario name parsing, generation of all ten scenarios, byte-level determinism, generated baseline/manifest validation, benign zero-alert replay, mixed-scenario replay across all target rules, and scenario CLI parsing. The pcap golden fixture was refreshed intentionally in Phase 2A to reflect pseudonymous client addresses, real trust scores, and empty evidence references; Phases 2B, 2C, and 3B do not change it.

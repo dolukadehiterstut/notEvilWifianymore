@@ -140,7 +140,8 @@ set(NEWA_CORE_SOURCES
   src/output/jsonl.cpp
   src/app/config.cpp
   src/app/cli.cpp
-  src/app/pipeline.cpp)
+  src/app/pipeline.cpp
+  src/scenario/scenario.cpp)
 
 add_library(newa_core STATIC ${NEWA_CORE_SOURCES})
 target_include_directories(newa_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
