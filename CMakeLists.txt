@@ -132,8 +132,7 @@ set(NEWA_CORE_SOURCES
   src/output/jsonl.cpp
   src/app/config.cpp
   src/app/cli.cpp
-  src/app/pipeline.cpp
-)
+  src/app/pipeline.cpp)
 
 add_library(newa_core STATIC ${NEWA_CORE_SOURCES})
 target_include_directories(newa_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
@@ -148,3 +147,16 @@ set_target_properties(notevilwifianymore PROPERTIES OUTPUT_NAME notevilwifianymo
 target_link_libraries(notevilwifianymore PRIVATE newa_core)
 newa_warnings(notevilwifianymore)
 newa_sanitizers(notevilwifianymore)
+
+if(NEWA_BUILD_TESTS)
+  enable_testing()
+  find_package(GTest QUIET)
+  if(NOT GTest_FOUND)
+    FetchContent_Declare(googletest
+      GIT_REPOSITORY https://github.com/google/googletest.git
+      GIT_TAG v1.14.0 GIT_SHALLOW TRUE)
+    set(gtest_force_shared_crt ON CACHE INTERNAL "")
+    FetchContent_MakeAvailable(googletest)
+  endif()
+  add_subdirectory(tests)
+endif()
