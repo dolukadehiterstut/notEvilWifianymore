@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -9,7 +10,7 @@
 namespace newa {
 
 struct CliOptions {
-  enum class Mode { Learn, Monitor, Replay, BaselineDiff };
+  enum class Mode { Learn, Monitor, Replay, BaselineDiff, Query };
 
   Mode mode = Mode::Monitor;
   Config config;
@@ -22,9 +23,18 @@ struct CliOptions {
   std::string band_text;
   std::string dwell_text;
   std::string database_text;
+  std::string history_max_rows_text;
   std::string evidence_dir;
   std::string min_severity_text;
   std::string rules_text;
+  std::vector<std::string> query_rules;
+  std::string query_severity_text;
+  std::string query_bssid;
+  std::string query_ssid;
+  std::uint64_t query_since_ms = 0U;
+  std::uint64_t query_until_ms = 0U;
+  std::size_t query_limit = 100U;
+  std::string query_output;
   std::vector<std::string> interfaces;
   std::vector<std::uint16_t> channels;
   std::vector<std::string> learn_ssids;
@@ -36,6 +46,9 @@ struct CliOptions {
   bool lock_channel = false;
   bool adaptive_dwell = false;
   bool evidence = false;
+  bool history = false;
+  bool query_json = false;
+  bool query_count = false;
   bool syslog = false;
   bool version_requested = false;
   bool help_requested = false;

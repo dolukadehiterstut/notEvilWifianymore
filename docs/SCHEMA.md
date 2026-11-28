@@ -2,7 +2,7 @@
 
 ## Alert JSON Lines schema `1.0`
 
-The alert schema version remains `"1.0"` in Phase 2A. No alert fields were added, removed, or renamed. Phase 2A populated two fields that already existed: `trust_score` and `evidence_ref`.
+The alert schema version remains `"1.0"` in Phase 2A and Phase 2B. No alert fields were added, removed, or renamed. Phase 2A populated two fields that already existed: `trust_score` and `evidence_ref`. Phase 2B stores those same fields in SQLite without changing this schema.
 
 Each JSON Lines record is one object terminated by a newline.
 
@@ -69,6 +69,48 @@ Evidence files contain raw captured bytes, including raw client addresses and po
 ```json
 {"schema_version":"1.0","id":"newa-889e5ce3c5f4c8f8","rule":"ET-007","severity":"MEDIUM","confidence":0.68,"timestamp":1200,"channel":1,"band":"2.4","bssid":"11:22:33:44:55:66","ssid":"Home","src":"11:22:33:44:55:66","dst":"ff:ff:ff:ff:ff:ff","rssi_dbm":-30,"trust_score":33,"explanation":"New BSSID 11:22:33:44:55:66 for SSID 'Home' is 30 dBm stronger than the strongest baseline AP (-60 dBm) [trust baseline=8/30 fingerprint=0/20 security=8/15 clock=5/15 rssi=6/10 age=5/5 alerts=1/5 => 33]","evidence_ref":"","recommended_action":"Locate the transmitter physically; strong unexpected APs can overlay a legitimate network."}
 ```
+
+## SQLite history schema `1`
+
+Phase 2B stores emitted alerts in a local SQLite database. The database layout version is independent of the alert JSON schema: `history_meta.history_schema = "1"` and `history_meta.alert_schema = "1.0"`. An unsupported `history_schema` value is rejected on open.
+
+### `history_meta`
+
+| Column | Type | Meaning |
+|---|---|---|
+| `key` | TEXT PRIMARY KEY | Metadata key |
+| `value` | TEXT NOT NULL | Metadata value |
+
+Seeded rows: `history_schema = 1`, `alert_schema = 1.0`.
+
+### `alerts`
+
+One row per emitted alert, keyed by alert ID. Every column maps directly to an existing alert field; no payload, capture, or credential column exists.
+
+| Column | SQL type | Alert field |
+|---|---|---|
+| `id` | TEXT PRIMARY KEY | `id` |
+| `timestamp_ms` | INTEGER | `timestamp` |
+| `rule` | TEXT | `rule` |
+| `severity` | TEXT | `severity` |
+| `confidence` | REAL | `confidence` |
+| `channel` | INTEGER | `channel` |
+| `band` | TEXT | `band` |
+| `bssid` | TEXT | `bssid` |
+| `ssid` | TEXT | `ssid` |
+| `src` | TEXT | `src` (pseudonymized unless raw MAC mode is enabled) |
+| `dst` | TEXT | `dst` (pseudonymized unless raw MAC mode is enabled) |
+| `rssi_dbm` | INTEGER | `rssi_dbm` |
+| `trust_score` | INTEGER | `trust_score` |
+| `explanation` | TEXT | `explanation` |
+| `evidence_ref` | TEXT | `evidence_ref` |
+| `recommended_action` | TEXT | `recommended_action` |
+
+Indexes: `alerts_timestamp_idx` on `(timestamp_ms DESC, id DESC)`, plus `alerts_rule_idx` on `rule` and `alerts_bssid_idx` on `bssid`.
+
+Writes use parameterized `INSERT OR REPLACE`. Queries use parameterized `SELECT` with optional `rule`, `severity`, `bssid`, `ssid`, `since`, and `until` predicates, ordered newest first with an optional `LIMIT`. The `query` subcommand opens the database read-only. Alert files exported with `query --json` are byte-compatible with `json_log` JSON Lines records because both call `Alert::to_json_line()`.
+
+Retention is bounded by `history.max_rows`. Pruning deletes rows beyond that ceiling, ordered by `timestamp_ms` descending and row ID descending, so the newest alerts are retained.
 
 ## Baseline JSON schema `1.0`
 

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -37,6 +38,24 @@ bool parse_dwell(const std::string& text, std::uint32_t& out, std::string& error
     return true;
   } catch (const std::exception&) {
     error = "invalid --dwell-ms value: " + text;
+    return false;
+  }
+}
+
+bool parse_positive_size(const std::string& text, std::size_t& out, std::string_view flag,
+                         std::string& error) {
+  try {
+    std::size_t consumed = 0U;
+    const unsigned long long parsed = std::stoull(text, &consumed);
+    if (consumed != text.size() || parsed == 0ULL ||
+        parsed > static_cast<unsigned long long>(std::numeric_limits<std::size_t>::max())) {
+      error = "invalid " + std::string(flag) + " value: " + text;
+      return false;
+    }
+    out = static_cast<std::size_t>(parsed);
+    return true;
+  } catch (const std::exception&) {
+    error = "invalid " + std::string(flag) + " value: " + text;
     return false;
   }
 }
@@ -105,6 +124,16 @@ bool load_effective_config(const CliOptions& options, Config& config, std::strin
   }
   if (!options.database_text.empty()) {
     config.database_path = options.database_text;
+    config.history.enabled = true;
+  }
+  if (options.history) {
+    config.history.enabled = true;
+  }
+  if (!options.history_max_rows_text.empty()) {
+    if (!parse_positive_size(options.history_max_rows_text, config.history.max_rows,
+                             "--history-max-rows", error)) {
+      return false;
+    }
   }
   if (!options.band_text.empty()) {
     Band band = Band::Unknown;
@@ -131,7 +160,7 @@ bool load_effective_config(const CliOptions& options, Config& config, std::strin
 }
 
 std::vector<std::string> validate_for_mode(CliOptions::Mode mode, const Config& config) {
-  if (mode == CliOptions::Mode::BaselineDiff) {
+  if (mode == CliOptions::Mode::BaselineDiff || mode == CliOptions::Mode::Query) {
     return {};
   }
   if (mode == CliOptions::Mode::Replay) {
@@ -159,6 +188,7 @@ bool parse_cli(int argc, char* argv[], CliOptions& options, std::string& error) 
   auto* monitor = app.add_subcommand("monitor", "Live passive detection (default)");
   auto* replay = app.add_subcommand("replay", "Deterministic offline .pcap/.pcapng analysis");
   auto* diff = app.add_subcommand("baseline-diff", "Compare two baseline JSON files");
+  auto* query = app.add_subcommand("query", "Query or export SQLite alert history");
 
   auto add_common = [&](CLI::App* command) {
     command->add_option("-i,--interface", options.interfaces,
@@ -189,6 +219,10 @@ bool parse_cli(int argc, char* argv[], CliOptions& options, std::string& error) 
                         "Evidence directory; also enables evidence capture");
     command->add_flag("--syslog", options.syslog, "Also log through syslog");
     command->add_option("--db", options.database_text, "SQLite history path");
+    command->add_flag("--history", options.history,
+                      "Persist emitted alerts to the SQLite history database");
+    command->add_option("--history-max-rows", options.history_max_rows_text,
+                        "Maximum retained alert rows (oldest first)");
     command->add_flag("-v,--verbose", options.verbose_count,
                       "Increase log verbosity (repeatable)");
     command->add_flag("-q,--quiet", options.quiet, "Reduce log verbosity");
@@ -199,6 +233,7 @@ bool parse_cli(int argc, char* argv[], CliOptions& options, std::string& error) 
   add_common(monitor);
   add_common(replay);
   add_common(diff);
+  add_common(query);
 
   learn->add_option("--minutes", options.learn_minutes, "Learning window in minutes");
   learn->add_option("--ssid", options.learn_ssids,
@@ -207,6 +242,17 @@ bool parse_cli(int argc, char* argv[], CliOptions& options, std::string& error) 
       ->required();
   diff->add_option("--left", options.baseline_left, "First baseline JSON")->required();
   diff->add_option("--right", options.baseline_right, "Second baseline JSON")->required();
+
+  query->add_option("--rule", options.query_rules, "Only this rule ID (repeatable)");
+  query->add_option("--severity", options.query_severity_text, "Only this severity");
+  query->add_option("--bssid", options.query_bssid, "Only this BSSID");
+  query->add_option("--ssid", options.query_ssid, "Only this SSID");
+  query->add_option("--since", options.query_since_ms, "Alerts at or after Unix milliseconds");
+  query->add_option("--until", options.query_until_ms, "Alerts at or before Unix milliseconds");
+  query->add_option("--limit", options.query_limit, "Maximum alerts returned (default 100)");
+  query->add_option("--output", options.query_output, "Write results to this file, or - for stdout");
+  query->add_flag("--json", options.query_json, "Emit versioned JSON Lines records");
+  query->add_flag("--count", options.query_count, "Print only the matching alert count");
 
   try {
     app.parse(argc, argv);
@@ -227,11 +273,30 @@ bool parse_cli(int argc, char* argv[], CliOptions& options, std::string& error) 
     options.mode = CliOptions::Mode::Replay;
   } else if (diff->parsed()) {
     options.mode = CliOptions::Mode::BaselineDiff;
+  } else if (query->parsed()) {
+    options.mode = CliOptions::Mode::Query;
   } else if (monitor->parsed()) {
     options.mode = CliOptions::Mode::Monitor;
   }
 
   options.verbosity = options.verbose_count - (options.quiet ? 1 : 0);
+  if (options.mode == CliOptions::Mode::Query) {
+    if (!options.query_severity_text.empty()) {
+      Severity parsed = Severity::Info;
+      if (!severity_from_string(options.query_severity_text, parsed)) {
+        error = "invalid query --severity value: " + options.query_severity_text;
+        return false;
+      }
+    }
+    if (options.query_limit == 0U) {
+      error = "query --limit must be greater than zero";
+      return false;
+    }
+    if (options.query_count && options.query_json) {
+      error = "query --count cannot be combined with --json";
+      return false;
+    }
+  }
   Config effective;
   const bool loaded = load_effective_config(options, effective, error, options.config_source);
   if (!loaded && options.mode != CliOptions::Mode::BaselineDiff) {

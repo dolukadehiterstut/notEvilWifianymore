@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -16,6 +17,11 @@ struct PrivacyConfig {
   bool raw_macs = false;
 };
 
+struct HistoryConfig {
+  bool enabled = false;
+  std::size_t max_rows = 100000U;
+};
+
 struct Config {
   std::vector<std::string> interfaces;
   std::string baseline_path = "/etc/notevilwifianymore/baseline.json";
@@ -25,6 +31,7 @@ struct Config {
   std::string log_file;
   std::string rules_path;
   EvidenceConfig evidence;
+  HistoryConfig history;
   std::vector<std::string> learn_ssids;
   std::string client_salt = "notevilwifianymore";
   PrivacyConfig privacy;

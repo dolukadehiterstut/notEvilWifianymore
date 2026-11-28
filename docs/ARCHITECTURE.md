@@ -1,10 +1,10 @@
-# Architecture and Phase 2A decisions
+# Architecture and Phase 2B decisions
 
-This document describes the runtime architecture of `notEvilWifianymore` and records the defensive interpretation chosen where the Phase 2A requirements were ambiguous.
+This document describes the runtime architecture of `notEvilWifianymore` and records the defensive interpretation chosen where the Phase 2A/2B requirements were ambiguous.
 
 ## Scope and invariants
 
-`notEvilWifianymore` is a receive-only 802.11 WIDS. The Phase 2A hardening keeps these invariants:
+`notEvilWifianymore` is a receive-only 802.11 WIDS. The Phase 2A hardening and Phase 2B history layer keep these invariants:
 
 - There is no transmit path. The process never injects frames, generates replay traffic, sends deauthentication or disassociation frames, probes networks, or cracks credentials.
 - Parsers consume captured bytes; they never synthesize frames. Evidence writing copies already-captured bytes into a pcap container.
@@ -33,6 +33,8 @@ pcap RX threads (one per interface)
        -> AlertSinkAdapter
             -> ConsoleOutput
             -> JsonlOutput
+       -> SqliteSink (only when history.enabled)
+            -> SqliteHistory::insert() + bounded prune
 ```
 
 `Pipeline` owns the baseline, baseline view, detector state, alert manager, trust scorer, and evidence ring. It is driven by the single analysis loop; capture threads feed it through bounded rings. `DetectorContext` is rebuilt per processing step with the current immutable-by-convention detector config.
@@ -53,7 +55,7 @@ Precedence is therefore **CLI > environment > YAML > built-in defaults**. CLI-bo
 
 `validate_for_mode()` differs by mode:
 
-- `baseline-diff` skips interface validation.
+- `baseline-diff` and `query` skip interface validation.
 - `replay` substitutes a temporary `offline-replay` interface name for validation, so `-i` is not required.
 - `learn` and `monitor` require at least one interface.
 
@@ -76,6 +78,7 @@ Not reloadable without a restart:
 - interface list and capture handles
 - channel plan, dwell time, and hopper handles
 - JSONL sink list and destination
+- SQLite history sink, path, and `max_rows`
 - privilege-drop state
 
 ## Privacy decisions
@@ -126,6 +129,18 @@ Oldest artefacts are removed first when either count or byte budget is exceeded.
 
 Evidence pcap files contain raw captured bytes and can therefore contain raw client MACs and data-payload bytes. They are disabled by default and must be stored with restricted permissions. No payload parser or credential decoder exists.
 
+## History decisions
+
+Decision: **history is opt-in, local-only, and stores only the already-defined `Alert` fields.**
+
+`SqliteHistory` opens a single database with `sqlite3_open_v2()`. Creation mode uses `READWRITE | CREATE | FULLMUTEX` and initialises a `history_meta` table plus an `alerts` table with one column per alert field. A `history_schema` metadata key (`"1"`) and an `alert_schema` key (`"1.0"`) record the layout; opening an existing database with an unsupported `history_schema` is an error. Query mode uses `SQLITE_OPEN_READONLY`, so `query` can never modify history.
+
+`SqliteSink` is an `AlertSink` attached to `AlertManager`, so it receives exactly the same enriched alert as console and JSONL outputs. It serialises writes with a mutex, uses `INSERT OR REPLACE` keyed by alert ID, and prunes on a bounded interval (every 64 inserts) by deleting rows beyond `history.max_rows` ordered by timestamp and row ID. Every SQL value is supplied through `sqlite3_bind_*`; filter text is never concatenated into a query.
+
+The database file and its WAL/SHM companions are chmodded to `0600`. When `NEWA_DROP_UID`/`NEWA_DROP_GID` are set, `prepare_sqlite_sink()` creates and chowns the files before privilege drop so the service account retains write access. History is enabled by `history.enabled`, `--history`, `--db`, or `NEWA_DB`; a `database:` path by itself does not enable it. History settings are startup-only and are not changed by `SIGHUP` reload.
+
+`run_query()` builds a `HistoryFilter` from CLI options, then either counts matches or retrieves alerts ordered newest first. It opens the database read-only, writes results to stdout or `--output`, and keeps JSONL stdout clean by routing banner and logs to stderr. No payload bytes, packet captures, or credential material are written to the database.
+
 ## Rule override decisions
 
 Decision: **validate rule overrides at load time and map only five rule IDs to detector thresholds.**
@@ -167,8 +182,8 @@ Out of scope and intentionally absent:
 - any frame transmission, injection, active scanning, deauthentication generation, or replay generation
 - credential cracking or payload/content decoding
 - external reputation services or network calls
-- SQLite persistence, dashboard, seccomp profile, and packaging
+- dashboard, seccomp profile, and packaging
 
 ## Test coverage
 
-Phase 2A adds focused tests for rule loading and validation, override application, YAML defaults, CLI/environment/YAML precedence, mode-specific validation, config discovery, privacy pseudonyms, trust scoring, evidence pcap writing, pipeline enrichment, and stderr console routing. The pcap golden fixture was refreshed intentionally to reflect pseudonymous client addresses, real trust scores, and empty evidence references.
+Phase 2A added focused tests for rule loading and validation, override application, YAML defaults, CLI/environment/YAML precedence, mode-specific validation, config discovery, privacy pseudonyms, trust scoring, evidence pcap writing, pipeline enrichment, and stderr console routing. Phase 2B adds SQLite round-trip and field-preservation checks, filter/count/prune coverage, read-only and schema-version rejection, bounded sink retention, history config/environment loading, and query CLI parsing. The pcap golden fixture was refreshed intentionally in Phase 2A to reflect pseudonymous client addresses, real trust scores, and empty evidence references; Phase 2B does not change it.

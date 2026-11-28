@@ -25,6 +25,8 @@
 #include "newa/core/log.hpp"
 #include "newa/core/privileges.hpp"
 #include "newa/core/time.hpp"
+#include "newa/db/sqlite_history.hpp"
+#include "newa/db/sqlite_sink.hpp"
 #include "newa/output/console.hpp"
 #include "newa/output/jsonl.hpp"
 #include "newa/parse/frame.hpp"
@@ -125,6 +127,33 @@ bool prepare_baseline_path(const std::string& path, const newa::PrivilegeTarget&
     return false;
   }
   return true;
+}
+
+// Created before privilege drop so the service account can keep writing to it.
+std::shared_ptr<newa::SqliteSink> prepare_sqlite_sink(const newa::Config& config,
+                                                      const newa::PrivilegeTarget& target,
+                                                      std::string* error) {
+  auto sink = newa::make_sqlite_sink(config.database_path, config.history.max_rows, error);
+  if (sink == nullptr) {
+    return {};
+  }
+  if (target.enabled) {
+    for (const char* suffix : {"", "-wal", "-shm"}) {
+      const std::string path = config.database_path + suffix;
+      std::error_code ec;
+      if (!std::filesystem::exists(path, ec) || ec) {
+        continue;
+      }
+      if (::chown(path.c_str(), static_cast<uid_t>(target.uid),
+                  static_cast<gid_t>(target.gid)) != 0) {
+        if (error != nullptr) {
+          *error = "cannot chown history database for privilege drop: " + path;
+        }
+        return {};
+      }
+    }
+  }
+  return sink;
 }
 
 bool apply_reload(const newa::CliOptions& options, newa::Pipeline& pipeline,
@@ -229,6 +258,16 @@ int run_monitor(const newa::CliOptions& options) {
   if (!options.config.json_log_path.empty()) {
     pipeline.add_output(newa::make_jsonl_output(options.config.json_log_path));
   }
+  if (options.config.history.enabled) {
+    const auto target = newa::privilege_target_from_environment();
+    auto sink = prepare_sqlite_sink(options.config, target, &error);
+    if (sink == nullptr) {
+      newa::log_error("{}", error);
+      return 1;
+    }
+    pipeline.alerts().add_sink(std::move(sink));
+    newa::log_info("alert history enabled at {}", options.config.database_path);
+  }
 
   newa::CaptureManager capture(to_capture_config(options.config));
   capture.open();
@@ -301,6 +340,15 @@ int run_replay(const newa::CliOptions& options) {
   pipeline.add_output(console);
   if (!options.config.json_log_path.empty()) {
     pipeline.add_output(newa::make_jsonl_output(options.config.json_log_path));
+  }
+  if (options.config.history.enabled) {
+    auto sink = prepare_sqlite_sink(options.config, newa::PrivilegeTarget{}, &error);
+    if (sink == nullptr) {
+      newa::log_error("{}", error);
+      return 1;
+    }
+    pipeline.alerts().add_sink(std::move(sink));
+    newa::log_info("alert history enabled at {}", options.config.database_path);
   }
 
   char error_buffer[PCAP_ERRBUF_SIZE]{};
@@ -399,6 +447,79 @@ int run_baseline_diff(const newa::CliOptions& options) {
   return 0;
 }
 
+int run_query(const newa::CliOptions& options) {
+  std::string error;
+  newa::SqliteHistory history(options.config.database_path, &error, false);
+  if (!history.is_open()) {
+    newa::log_error("cannot open alert history: {}", error);
+    return 1;
+  }
+
+  newa::HistoryFilter filter;
+  filter.rules = options.query_rules;
+  if (!options.query_severity_text.empty()) {
+    (void)newa::severity_from_string(options.query_severity_text, filter.severity);
+    filter.has_severity = true;
+  }
+  filter.bssid = options.query_bssid;
+  filter.ssid = options.query_ssid;
+  filter.since_ms = options.query_since_ms;
+  filter.until_ms = options.query_until_ms;
+  filter.limit = options.query_limit;
+
+  std::ofstream file;
+  if (!options.query_output.empty() && options.query_output != "-") {
+    std::error_code ec;
+    const std::filesystem::path parent =
+        std::filesystem::path(options.query_output).parent_path();
+    if (!parent.empty() && !std::filesystem::create_directories(parent, ec) && ec) {
+      newa::log_error("cannot create query output directory: {}", parent.string());
+      return 1;
+    }
+    file.open(options.query_output, std::ios::binary | std::ios::trunc);
+    if (!file) {
+      newa::log_error("cannot open query output: {}", options.query_output);
+      return 1;
+    }
+  }
+  std::ostream* out = file.is_open() ? static_cast<std::ostream*>(&file) : &std::cout;
+
+  if (options.query_count) {
+    std::uint64_t count = 0U;
+    if (!history.count(filter, count, &error)) {
+      newa::log_error("{}", error);
+      return 1;
+    }
+    *out << count << '\n';
+  } else {
+    std::vector<newa::Alert> alerts;
+    if (!history.query(filter, alerts, &error)) {
+      newa::log_error("{}", error);
+      return 1;
+    }
+    if (options.query_json) {
+      for (const auto& alert : alerts) {
+        *out << alert.to_json_line();
+      }
+    } else {
+      for (const auto& alert : alerts) {
+        *out << newa::iso8601(alert.timestamp_ms) << "  " << newa::to_string(alert.severity)
+             << "  " << alert.id << "  " << alert.rule << "  " << alert.bssid << "  "
+             << alert.ssid << "  score=" << alert.trust_score << "  " << alert.explanation
+             << '\n';
+      }
+    }
+    newa::log_info("query returned {} alert(s)", alerts.size());
+  }
+
+  out->flush();
+  if (file.is_open() && !file) {
+    newa::log_error("cannot write query output: {}", options.query_output);
+    return 1;
+  }
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -433,7 +554,10 @@ int main(int argc, char* argv[]) {
       std::cerr << "Configuration OK (interfaces: " << options.config.interfaces.size()
                 << ", baseline: " << options.config.baseline_path
                 << ", dwell: " << options.config.dwell_ms
-                << " ms, source: " << options.config_source << ")\n";
+                << " ms, history: " << (options.config.history.enabled ? "on" : "off")
+                << " (" << options.config.database_path
+                << ", max_rows=" << options.config.history.max_rows << ")"
+                << ", source: " << options.config_source << ")\n";
       return 0;
     }
     for (const auto& item : validation) {
@@ -453,6 +577,8 @@ int main(int argc, char* argv[]) {
         return run_replay(options);
       case newa::CliOptions::Mode::BaselineDiff:
         return run_baseline_diff(options);
+      case newa::CliOptions::Mode::Query:
+        return run_query(options);
     }
   } catch (const std::exception& exception) {
     newa::log_error("fatal: {}", exception.what());

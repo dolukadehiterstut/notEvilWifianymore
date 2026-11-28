@@ -8,9 +8,10 @@
 
 - Repository: <https://github.com/dolukadehiterstut/notEvilWifianymore.git>
 - Binary / CLI: `notevilwifianymore`
-- Version: `0.1.0` (Phase 2A hardening)
+- Version: `0.1.0` (Phase 2B history/query)
 - Language: C++17
 - Alert schema: `1.0`
+- History schema: `1`
 - Default baseline path: `/etc/notevilwifianymore/baseline.json`
 
 ---
@@ -26,6 +27,7 @@
 - [Environment variables](#environment-variables)
 - [Baselines](#baselines)
 - [Alerts and JSONL output](#alerts-and-jsonl-output)
+- [Alert history and query](#alert-history-and-query)
 - [Detection rules](#detection-rules)
 - [Architecture for geeks](#architecture-for-geeks)
 - [Parser coverage](#parser-coverage)
@@ -50,6 +52,7 @@
 - Emit human-readable console alerts and versioned **JSON Lines** records.
 - Score per-AP trust from passive observations and explain each score inside the alert.
 - Optionally retain a small, bounded pcap evidence ring and reference an artefact from an alert.
+- Optionally persist emitted alerts to a local SQLite history database and query/export them later.
 - Reload detector, alert, privacy, rule, and evidence settings on `SIGHUP` after validating them.
 - Optionally drop root privileges after opening capture and channel-control handles.
 
@@ -59,7 +62,7 @@
 - Inject, replay, forge deauthentication frames, or run crackers.
 - Decode or store data-payload contents such as credentials.
 - Scan by probing; it does not transmit probe requests.
-- Provide a dashboard, database query layer, or packagers yet — those are later phases.
+- Provide a dashboard or packagers yet — those are later phases.
 - Decode or store data-payload contents. The optional evidence pcap contains raw captured bytes, but no payload parser or credential decoder exists.
 
 ### Why "listen-only" matters
@@ -70,7 +73,7 @@ An evil-twin or deauth detector must observe frames; it does not need to transmi
 
 ## Status
 
-Phase 2A keeps the complete passive Phase 1 core and hardens the operational surface:
+Phase 2B keeps the complete passive Phase 1/2A core and adds local alert history with a query/export CLI:
 
 | Area | Included now |
 |---|---|
@@ -84,15 +87,16 @@ Phase 2A keeps the complete passive Phase 1 core and hardens the operational sur
 | Trust | Explainable 0..100 per-AP score appended to each alert explanation |
 | Privacy | Salted client pseudonyms by default; BSSIDs and group addresses stay readable |
 | Evidence | Opt-in bounded pcap ring with deterministic `newa-<alert-id>-<sequence>.pcap` references |
+| History | Opt-in SQLite alert store (schema `1`), `0600` permissions, bounded retention, parameterized queries |
 | Configuration | Auto-discovery, CLI > env > YAML precedence, per-mode validation, validated `SIGHUP` reload |
-| Output | Console view (stderr with JSONL stdout) + JSON Lines file/stdout |
-| CLI | `learn`, `monitor`, `replay`, `baseline-diff`, `--dry-run`, `--json-log`, `--raw-macs`, `--min-severity`, `--rules`, `--evidence` |
+| Output | Console view (stderr with JSONL stdout) + JSON Lines file/stdout + SQLite query/export |
+| CLI | `learn`, `monitor`, `replay`, `baseline-diff`, `query`, `--db`, `--history`, `--history-max-rows`, `--dry-run`, `--json-log`, `--raw-macs`, `--min-severity`, `--rules`, `--evidence` |
 | Docs | `docs/ARCHITECTURE.md`, `docs/SCHEMA.md`, `config/rules.example.yaml`, `CHANGELOG.md` |
-| Tests | GoogleTest suite (65 tests) plus a real pcap golden replay |
+| Tests | GoogleTest suite (75 tests) plus a real pcap golden replay |
 
-Not included yet: SQLite persistence/querying, seccomp sandboxing, scenario generator, dashboard, and packaging.
+Not included yet: seccomp sandboxing, scenario generator, dashboard, and packaging.
 
-The alert schema remains `1.0`; Phase 2A filled existing `trust_score` and `evidence_ref` fields instead of adding new ones.
+The alert JSON schema remains `1.0`; Phase 2A filled existing `trust_score` and `evidence_ref` fields instead of adding new ones. The SQLite database has its own `history_schema = 1` metadata key and stores only those same alert fields — no frame payloads or credentials.
 
 ---
 
@@ -175,6 +179,25 @@ json_log: /var/log/notevilwifianymore/alerts.jsonl
 
 Output lines are `ADDED`, `REMOVED`, or `CHANGED`, followed by a summary.
 
+### 6. Persist alerts and query history
+
+History is off by default. Enable it explicitly with `--db` (which also enables it) or `--history` plus a configured `database:` path:
+
+```bash
+sudo ./build/Release/notevilwifianymore monitor -i wlan0 \
+  --db /var/lib/notevilwifianymore/history.sqlite --history-max-rows 100000
+```
+
+Later, query the same file without touching the radio:
+
+```bash
+./build/Release/notevilwifianymore query \
+  --db /var/lib/notevilwifianymore/history.sqlite \
+  --severity HIGH --since 1700000000000 --limit 50 --json
+```
+
+See [Alert history and query](#alert-history-and-query) for filters, export, and retention details.
+
 ---
 
 ## Build from source
@@ -193,6 +216,7 @@ Output lines are `ADDED`, `REMOVED`, or `CHANGED`, followed by a summary.
 | spdlog | Logging | Found on system or fetched v1.14.1 |
 | CLI11 | Command line parsing | Found on system or fetched v2.4.2 |
 | yaml-cpp | Configuration parsing | Found on system or fetched 0.8.0 |
+| SQLite3 | Optional alert history and query | `libsqlite3-dev`; required by CMake via `find_package(SQLite3 REQUIRED)` |
 | GoogleTest | Tests | Found on system or fetched v1.14.0 |
 
 Debian/Ubuntu example:
@@ -200,14 +224,14 @@ Debian/Ubuntu example:
 ```bash
 sudo apt update
 sudo apt install -y build-essential cmake ninja-build pkg-config \
-  libpcap-dev libnl-3-dev libnl-genl-3-dev libyaml-cpp-dev nlohmann-json3-dev
+  libpcap-dev libnl-3-dev libnl-genl-3-dev libyaml-cpp-dev nlohmann-json3-dev libsqlite3-dev
 ```
 
 Fedora example:
 
 ```bash
 sudo dnf install -y gcc-c++ cmake ninja-build pkgconf-pkg-config \
-  libpcap-devel libnl3-devel yaml-cpp-devel json-devel
+  libpcap-devel libnl3-devel yaml-cpp-devel json-devel sqlite-devel
 ```
 
 spdlog, CLI11, and GoogleTest are downloaded automatically when not found. The build also applies a small compatibility patch to yaml-cpp 0.8.0 for newer CMake/GCC toolchains.
@@ -265,12 +289,13 @@ Available subcommands:
 | `monitor` | Live passive detection; the main operating mode |
 | `replay` | Deterministic offline analysis of a `.pcap`/`.pcapng` capture |
 | `baseline-diff` | Compare two baseline JSON files |
+| `query` | Query or export alerts from the SQLite history database |
 
 `--version` works anywhere. `--help-all` shows help for every subcommand.
 
 ### Common options
 
-These are accepted by `learn`, `monitor`, `replay`, and `baseline-diff`.
+These are accepted by `learn`, `monitor`, `replay`, `baseline-diff`, and `query`.
 
 | Option | Meaning |
 |---|---|
@@ -289,7 +314,9 @@ These are accepted by `learn`, `monitor`, `replay`, and `baseline-diff`.
 | `--evidence` | Enable the bounded pcap evidence ring. |
 | `--evidence-dir DIR` | Set evidence directory and enable evidence capture. |
 | `--syslog` | Also send log messages to syslog under `notevilwifianymore`. |
-| `--db PATH` | SQLite path; reserved for later phases, overrides `database:`. |
+| `--db PATH` | SQLite history path; overrides `database:` and enables history. |
+| `--history` | Enable persistence to the configured `database:` path (or `--db`). |
+| `--history-max-rows N` | Maximum retained alert rows; oldest rows are pruned. Must be greater than zero. |
 | `-v, --verbose` | Increase log verbosity; repeatable. |
 | `-q, --quiet` | Reduce log verbosity to warnings and errors. |
 | `--dry-run` | Validate configuration and exit; opens no interfaces. |
@@ -303,6 +330,18 @@ These are accepted by `learn`, `monitor`, `replay`, and `baseline-diff`.
 | `replay` | `-r, --read PATH` | Capture file to analyse. Required. |
 | `baseline-diff` | `--left PATH` | First baseline JSON. Required. |
 | `baseline-diff` | `--right PATH` | Second baseline JSON. Required. |
+| `query` | `--rule ID` | Only this rule ID; repeatable. |
+| `query` | `--severity LEVEL` | Only this severity. |
+| `query` | `--bssid MAC` | Only this BSSID. |
+| `query` | `--ssid SSID` | Only this SSID. |
+| `query` | `--since MS` | Alerts at or after Unix milliseconds. |
+| `query` | `--until MS` | Alerts at or before Unix milliseconds. |
+| `query` | `--limit N` | Maximum alerts returned. Default 100. |
+| `query` | `--output PATH` | Write results to a file, or `-` for stdout. |
+| `query` | `--json` | Emit versioned JSON Lines records. |
+| `query` | `--count` | Print only the number of matching alerts. |
+
+`--json` and `--count` cannot be combined. Query results are ordered newest first by timestamp and alert ID.
 
 Replay supports radiotap link type `127` and raw 802.11 link type `105`. Packets larger than 4096 bytes are skipped.
 
@@ -336,6 +375,23 @@ Analyse an offline capture:
   --baseline /etc/notevilwifianymore/baseline.json
 ```
 
+Enable history during replay:
+
+```bash
+./build/Release/notevilwifianymore replay \
+  -r /tmp/capture.pcapng \
+  --baseline /etc/notevilwifianymore/baseline.json \
+  --db /tmp/alerts.sqlite --history-max-rows 10000
+```
+
+Export the last 100 high/critical alerts as JSONL:
+
+```bash
+./build/Release/notevilwifianymore query \
+  --db /tmp/alerts.sqlite --limit 100 --severity HIGH --json \
+  --output /tmp/high-alerts.jsonl
+```
+
 ---
 
 ## Configuration
@@ -362,8 +418,14 @@ interfaces:
 # Baseline learned by the `learn` subcommand.
 baseline: /etc/notevilwifianymore/baseline.json
 
-# SQLite path is reserved for a later phase; accepted and validated now.
+# Local SQLite alert history path. The path alone does not enable history.
 database: /var/lib/notevilwifianymore/history.sqlite
+
+# Alert history is off by default. Enable with this key, --history, or --db.
+# Only the already-defined Alert fields are stored; no payloads or credentials.
+history:
+  enabled: false
+  max_rows: 100000
 
 # JSON Lines alert destination. Use "-" for stdout.
 json_log: /var/log/notevilwifianymore/alerts.jsonl
@@ -469,12 +531,13 @@ All detector and alert limits are now read from YAML; none are compiled-only.
 - `detectors.prune_batch` exceeds `detectors.maximum_tracked_entries`.
 - `alerts.maximum_tracked_keys` is zero.
 - Evidence is enabled but its directory is empty or any evidence cap is zero.
+- History is enabled but the database path is empty or `history.max_rows` is zero.
 - `alerts.minimum_severity` or a rule severity is not a recognised severity name.
 - A rules file contains an unknown rule ID, an unsupported threshold, or a value outside its documented range.
 
 `--dwell-ms` is validated as `10..5000` during CLI parsing as well as final validation.
 
-In `monitor` mode, `SIGHUP` reloads the effective configuration using the same startup path. The new config is fully validated and built before it replaces live detector, alert, privacy, rule, and evidence state; a rejected reload logs an error and leaves the running pipeline unchanged. Interface lists, capture handles, hopper settings, and JSONL sinks are not changed by a reload.
+In `monitor` mode, `SIGHUP` reloads the effective configuration using the same startup path. The new config is fully validated and built before it replaces live detector, alert, privacy, rule, and evidence state; a rejected reload logs an error and leaves the running pipeline unchanged. Interface lists, capture handles, hopper settings, JSONL sinks, and the SQLite history sink (including its path and `max_rows`) are not changed by a reload; restart the process to change history settings.
 
 ---
 
@@ -486,13 +549,15 @@ Environment overrides are applied **after** YAML loading and **before** explicit
 |---|---|---|
 | `NEWA_CONFIG` | config discovery | First config file candidate |
 | `NEWA_BASELINE` | `baseline:` | Baseline JSON path |
-| `NEWA_DB` | `database:` | Reserved SQLite path |
+| `NEWA_DB` | `database:` | SQLite history path; also enables history |
 | `NEWA_JSON_LOG` | `json_log:` | JSONL destination; `-` means stdout |
 | `NEWA_MIN_SEVERITY` | `alerts.minimum_severity:` | Alert severity floor |
 | `NEWA_RULES` | `rules_file:` | Per-rule override YAML path |
 | `NEWA_RAW_MACS` | `privacy.raw_macs:` | Set to `1`/`true`/`yes`/`on` for raw client MACs |
 | `NEWA_EVIDENCE` | `evidence.enabled:` | Set to `1`/`true`/`yes`/`on` to enable evidence |
 | `NEWA_EVIDENCE_DIR` | `evidence.directory:` | Evidence directory |
+| `NEWA_HISTORY` | `history.enabled:` | Set to `1`/`true`/`yes`/`on` to enable SQLite history |
+| `NEWA_HISTORY_MAX_ROWS` | `history.max_rows:` | Maximum retained alert rows |
 | `NEWA_LOG_FILE` | `log_file:` | spdlog file sink |
 | `NEWA_CLIENT_SALT` | `client_salt:` | Salt for derived client pseudonyms |
 | `NEWA_DROP_UID` | — | Opt-in privilege drop UID |
@@ -604,6 +669,69 @@ Illustrative line (ID shortened for readability):
 Counters for generated, emitted, deduplicated, cooled-down, rate-limited, severity-filtered, rules-disabled, and rules-overridden alerts are maintained internally and reported after `replay`.
 
 `trust_score` is an operational signal, not proof of maliciousness. The weights are baseline identity 30, fingerprint 20, security posture 15, TSF clock behaviour 15, RSSI range 10, observation age 5, and alert history 5. The factor breakdown is appended verbatim to `explanation` so an analyst can see why the number changed.
+
+---
+
+## Alert history and query
+
+Phase 2B adds an optional, local-only SQLite store for emitted alerts. It is completely passive: the same `Alert` object that reaches console and JSONL sinks is written to the database. No frame payloads, evidence bytes, credentials, or data contents are stored.
+
+### Enabling history
+
+History is **disabled by default**. Any of the following enables it:
+
+```bash
+# --db sets the path and enables history
+./build/Release/notevilwifianymore monitor -i wlan0 --db /var/lib/notevilwifianymore/history.sqlite
+
+# --history enables the configured database: path
+./build/Release/notevilwifianymore monitor -i wlan0 --history
+
+# environment
+NEWA_HISTORY=1 NEWA_DB=/var/lib/notevilwifianymore/history.sqlite \
+  ./build/Release/notevilwifianymore monitor -i wlan0
+```
+
+YAML equivalent:
+
+```yaml
+database: /var/lib/notevilwifianymore/history.sqlite
+history:
+  enabled: true
+  max_rows: 100000
+```
+
+The database file and its `-wal`/`-shm` companions are created with mode `0600`. Parent directories are created automatically. When privilege drop is configured, the database files are chowned to the target user before the drop so monitoring can keep writing. History settings are read at startup; `SIGHUP` reload does not replace the open database sink.
+
+### Retention
+
+`history.max_rows` (default `100000`, CLI `--history-max-rows`) bounds the alert table. Oldest rows are removed first, ordered by timestamp and row ID. Pruning runs on a bounded interval (every 64 stored alerts) so the table never grows far beyond the configured ceiling. `max_rows = 0` is rejected by validation.
+
+### Querying and exporting
+
+The `query` subcommand opens the database **read-only** and never starts capture:
+
+```bash
+# Human-readable, newest first (default limit 100)
+./build/Release/notevilwifianymore query --db /var/lib/notevilwifianymore/history.sqlite
+
+# Machine-readable JSON Lines on stdout
+./build/Release/notevilwifianymore query --db /var/lib/notevilwifianymore/history.sqlite \
+  --severity HIGH --rule DA-001 --since 1700000000000 --json
+
+# Count only
+./build/Release/notevilwifianymore query --db /var/lib/notevilwifianymore/history.sqlite --count
+
+# Export to a file
+./build/Release/notevilwifianymore query --db /var/lib/notevilwifianymore/history.sqlite \
+  --output /tmp/alerts.jsonl --json
+```
+
+Filters are combinable: `--rule` (repeatable), `--severity`, `--bssid`, `--ssid`, `--since`, and `--until`. `--limit` caps the number of returned alerts; `--count` applies the same filters but ignores the limit. `--json` and `--count` are mutually exclusive.
+
+`query --json` writes only JSON Lines records to stdout; the banner, logs, and summary go to stderr. Exported records use the unchanged alert schema `1.0`, so they are directly comparable with `json_log` output. See [docs/SCHEMA.md](docs/SCHEMA.md#sqlite-history-schema-1) for the table layout.
+
+All filter values are bound as SQLite parameters rather than interpolated into SQL. Filter strings are treated literally, so values such as `x' OR 1=1 --` cannot alter the query.
 
 ---
 
@@ -770,6 +898,7 @@ Security classification understands PSK/EAP/SAE/OWE AKM suites and PMF capabilit
 - No data-payload contents are parsed or logged. The optional evidence pcap contains the original captured bytes, so enable it only when its directory is protected and retention is understood.
 - Evidence is off by default. When enabled, it is bounded by `frame_capacity`, `max_alerts`, and `max_bytes`; older artefacts are deleted first.
 - `evidence_ref` is empty when evidence is disabled or no buffered frames match the alert link type. `trust_score` is always populated by `Pipeline` and explained in `explanation`.
+- The optional SQLite history database contains only the existing alert fields, including pseudonymous client addresses under the default privacy settings. It is created with mode `0600` and should live in a restricted directory.
 - Capture files are read by `replay`; the only pcap files written by the application are opt-in evidence artefacts.
 
 Suggested hardening:
@@ -788,7 +917,7 @@ Never commit credentials, tokens, or sudo passwords to the repository. If a secr
 
 ## Operations / service example
 
-Phase 2A does not ship packaging, but a systemd unit can be written manually. Adjust paths and user/group to your system.
+Phase 2B does not ship packaging, but a systemd unit can be written manually. Adjust paths and user/group to your system.
 
 ```ini
 [Unit]
@@ -831,7 +960,7 @@ Run the full suite:
 ctest --test-dir build/Release --output-on-failure
 ```
 
-Expected result in the verified build: **65/65 tests passed**.
+Expected result in the verified build: **75/75 tests passed**.
 
 The suite includes a real `tests/fixtures/sample.pcap` capture (radiotap link type, 67 frames) with two golden files:
 
@@ -853,6 +982,7 @@ Smoke checks:
 ./build/Release/notevilwifianymore --version
 ./build/Release/notevilwifianymore monitor --dry-run -i wlan1
 ./build/Release/notevilwifianymore baseline-diff --left old.json --right new.json
+./build/Release/notevilwifianymore query --db /tmp/alerts.sqlite --json
 ```
 
 Expected version output:
@@ -861,7 +991,7 @@ Expected version output:
 notEvilWifianymore 0.1.0 (passive 802.11 WIDS)
 ```
 
-The test suite covers radiotap alignment and extended bitmaps, 802.11 header/fixed-body parsing, IE/security fingerprinting (including real big-endian RSN AKM selectors), all 13 detectors, baseline save/load/indexing/clock estimation, alert dedup/cooldown/rate limiting, YAML/environment/CLI precedence, rule overrides, case-insensitive severities, privacy pseudonyms, explainable trust scoring, bounded evidence pcap artefacts, stderr console routing, mode-specific validation, and an end-to-end pcap golden replay.
+The test suite covers radiotap alignment and extended bitmaps, 802.11 header/fixed-body parsing, IE/security fingerprinting (including real big-endian RSN AKM selectors), all 13 detectors, baseline save/load/indexing/clock estimation, alert dedup/cooldown/rate limiting, YAML/environment/CLI precedence, rule overrides, case-insensitive severities, privacy pseudonyms, explainable trust scoring, bounded evidence pcap artefacts, stderr console routing, mode-specific validation, SQLite insert/query/count/prune, read-only and schema-error handling, bounded sinks, history config/CLI options, and an end-to-end pcap golden replay.
 
 ---
 
@@ -876,7 +1006,7 @@ The test suite covers radiotap alignment and extended bitmaps, 802.11 header/fix
 | `nl80211 SET_WIPHY failed` | Driver/regulatory domain lacks channel control, or no `CAP_NET_ADMIN` | Try `--lock-channel`, check capabilities and regulatory domain |
 | No frames in console | Wrong channel, adapter not monitor, or antenna disconnected | Verify `iw dev`, try `--band 2.4`, check cabling/hardware |
 | `unsupported capture link type` in replay | Capture not radiotap/raw 802.11 | Recapture with a monitor-mode adapter |
-| JSONL mixed with banner/logs | An older config routed alerts to stdout while other output stayed there too | Use `--json-log` / `-` on Phase 2A; banner, human output and logs are now on stderr |
+| JSONL mixed with banner/logs | An older config routed alerts to stdout while other output stayed there too | Use `--json-log` for live output or `query --json` for history; banner, human output and logs are now on stderr |
 | Too many duplicate alerts | Dedup/cooldown too short | Increase `alerts.dedup_window_ms` and `rule_cooldown_ms` |
 | `ET-004` after firmware upgrade | Legitimate IE fingerprint change | Re-learn the baseline for that SSID |
 | `ET-008` in a dense area | Many real APs | Raise `beacon_flood_bssids/ssids` |
@@ -894,9 +1024,8 @@ capsh --print | grep -E 'cap_net_(raw|admin)'
 
 ## Roadmap
 
-Phase 2A ends at a hardened, passive detection core. Later phases are expected to add:
+Phase 2B ends at a hardened, passive detection core with local alert history and query/export. Later phases are expected to add:
 
-- SQLite event history and a query/export layer (the `database:` key is already reserved).
 - libseccomp sandbox profile.
 - Deterministic scenario generator and larger regression captures.
 - Web dashboard / SIEM adapter.

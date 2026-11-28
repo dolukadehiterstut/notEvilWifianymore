@@ -2,6 +2,33 @@
 
 All notable changes to `notEvilWifianymore` are documented here. The project follows semantic versioning for the package version; phase headings describe increments within `0.1.0`.
 
+## Phase 2B - 2026-11-28
+
+Local, passive SQLite alert history with query/export. No offensive capability was added.
+
+### Added
+
+- Opt-in SQLite alert history (`history.enabled`, `history.max_rows`, `--history`, `--history-max-rows`, `--db`, `NEWA_HISTORY`, `NEWA_HISTORY_MAX_ROWS`, `NEWA_DB`). The `database:` YAML key is now functional instead of reserved.
+- `query` subcommand with combinable `--rule`, `--severity`, `--bssid`, `--ssid`, `--since`, `--until`, and `--limit` filters, plus `--json`, `--count`, and `--output` export modes.
+- `SqliteHistory`/`SqliteSink` with a versioned `history_schema = 1` layout, parameterized SQL, read-only query mode, and bounded oldest-first pruning.
+- Database files created with mode `0600`, including WAL/SHM companions, and chowned before privilege drop when configured.
+- 10 new GoogleTest cases covering insert/query round trips, filters, counts, pruning, read-only and schema-error handling, bounded sinks, config/environment loading, and query CLI parsing.
+- Documentation updates in `README.md`, `docs/ARCHITECTURE.md`, and `docs/SCHEMA.md`.
+
+### Changed
+
+- History is disabled by default; a configured `database:` path alone does not enable writing.
+- `--db` sets the path and enables history; `--history` enables the configured path.
+- Alert sinks now include the SQLite sink in `monitor` and `replay` when enabled.
+- `--dry-run` output reports history state, path, and row ceiling.
+- Expected test count increased from 65 to 75.
+
+### Non-goals
+
+- No TX, injection, replay generation, deauthentication generation, credential cracking, or payload parsing was added.
+- The database stores only existing `Alert` fields: no frame payloads, credentials, or data contents.
+- Seccomp sandboxing, dashboard, and packaging remain future phases.
+
 ## Phase 2A - 2026-11-28
 
 Hardening of the passive Phase 1 detector core. No offensive capability was added.

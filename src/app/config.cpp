@@ -115,6 +115,24 @@ bool path_exists(const std::string& path) noexcept {
   return std::filesystem::is_regular_file(std::filesystem::path(path), ec) && !ec;
 }
 
+std::size_t size_from_env(std::string_view name, std::size_t fallback) {
+  const std::string text = env_string(name, {});
+  if (text.empty()) {
+    return fallback;
+  }
+  unsigned long long parsed = 0ULL;
+  try {
+    std::size_t consumed = 0U;
+    parsed = std::stoull(text, &consumed);
+    if (consumed != text.size() || parsed > static_cast<unsigned long long>(SIZE_MAX)) {
+      return fallback;
+    }
+  } catch (const std::exception&) {
+    return fallback;
+  }
+  return static_cast<std::size_t>(parsed);
+}
+
 }  // namespace
 
 std::string env_string(std::string_view name, std::string fallback) {
@@ -199,6 +217,9 @@ Config Config::load(const std::string& path, std::string* error) {
     config.evidence.max_alerts = size_or(evidence, "max_alerts", config.evidence.max_alerts);
     config.evidence.max_bytes = size_or(evidence, "max_bytes", config.evidence.max_bytes);
     config.evidence_dir = config.evidence.directory;
+    const YAML::Node history = root["history"];
+    config.history.enabled = bool_or(history, "enabled", config.history.enabled);
+    config.history.max_rows = size_or(history, "max_rows", config.history.max_rows);
     config.log_file = value_or(root, "log_file", config.log_file);
     config.rules_path = value_or(root, "rules_file", config.rules_path);
     config.learn_ssids = string_vector(root, "learn_ssids");
@@ -328,12 +349,26 @@ std::vector<std::string> Config::validate() const {
       errors.push_back("evidence.max_bytes must be greater than zero");
     }
   }
+  if (history.enabled) {
+    if (database_path.empty()) {
+      errors.push_back("database path must not be empty when history is enabled");
+    }
+    if (history.max_rows == 0U) {
+      errors.push_back("history.max_rows must be greater than zero");
+    }
+  }
   return errors;
 }
 
 void Config::apply_environment() {
   baseline_path = env_string("NEWA_BASELINE", baseline_path);
-  database_path = env_string("NEWA_DB", database_path);
+  const std::string database_from_environment = env_string("NEWA_DB", {});
+  if (!database_from_environment.empty()) {
+    database_path = database_from_environment;
+    history.enabled = true;
+  }
+  history.enabled = env_bool("NEWA_HISTORY", history.enabled);
+  history.max_rows = size_from_env("NEWA_HISTORY_MAX_ROWS", history.max_rows);
   json_log_path = env_string("NEWA_JSON_LOG", json_log_path);
   evidence_dir = env_string("NEWA_EVIDENCE_DIR", evidence_dir);
   evidence.directory = evidence_dir;

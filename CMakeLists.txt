@@ -47,6 +47,7 @@ endfunction()
 
 find_package(Threads REQUIRED)
 find_package(PkgConfig REQUIRED)
+find_package(SQLite3 REQUIRED)
 pkg_check_modules(PCAP IMPORTED_TARGET REQUIRED libpcap)
 pkg_check_modules(NL3 IMPORTED_TARGET REQUIRED libnl-3.0)
 pkg_check_modules(NLGENL IMPORTED_TARGET REQUIRED libnl-genl-3.0)
@@ -130,6 +131,8 @@ set(NEWA_CORE_SOURCES
   src/alert/alert_manager.cpp
   src/alert/evidence.cpp
   src/alert/rules.cpp
+  src/db/sqlite_history.cpp
+  src/db/sqlite_sink.cpp
   src/trust/trust_score.cpp
   src/output/console.cpp
   src/output/jsonl.cpp
@@ -141,7 +144,7 @@ add_library(newa_core STATIC ${NEWA_CORE_SOURCES})
 target_include_directories(newa_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(newa_core
   PUBLIC nlohmann_json::nlohmann_json spdlog::spdlog CLI11::CLI11 yaml-cpp
-         Threads::Threads PkgConfig::PCAP PkgConfig::NL3 PkgConfig::NLGENL)
+         SQLite3::SQLite3 Threads::Threads PkgConfig::PCAP PkgConfig::NL3 PkgConfig::NLGENL)
 newa_warnings(newa_core)
 newa_sanitizers(newa_core)
 
