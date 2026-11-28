@@ -1,10 +1,10 @@
-# Architecture and Phase 2B decisions
+# Architecture and Phase 2C decisions
 
 This document describes the runtime architecture of `notEvilWifianymore` and records the defensive interpretation chosen where the Phase 2A/2B requirements were ambiguous.
 
 ## Scope and invariants
 
-`notEvilWifianymore` is a receive-only 802.11 WIDS. The Phase 2A hardening and Phase 2B history layer keep these invariants:
+`notEvilWifianymore` is a receive-only 802.11 WIDS. The Phase 2A hardening, Phase 2B history layer, and Phase 2C sandbox keep these invariants:
 
 - There is no transmit path. The process never injects frames, generates replay traffic, sends deauthentication or disassociation frames, probes networks, or cracks credentials.
 - Parsers consume captured bytes; they never synthesize frames. Evidence writing copies already-captured bytes into a pcap container.
@@ -79,7 +79,7 @@ Not reloadable without a restart:
 - channel plan, dwell time, and hopper handles
 - JSONL sink list and destination
 - SQLite history sink, path, and `max_rows`
-- privilege-drop state
+- privilege-drop state and seccomp sandbox state
 
 ## Privacy decisions
 
@@ -141,6 +141,28 @@ The database file and its WAL/SHM companions are chmodded to `0600`. When `NEWA_
 
 `run_query()` builds a `HistoryFilter` from CLI options, then either counts matches or retrieves alerts ordered newest first. It opens the database read-only, writes results to stdout or `--output`, and keeps JSONL stdout clean by routing banner and logs to stderr. No payload bytes, packet captures, or credential material are written to the database.
 
+## Sandbox decisions
+
+Decision: **the sandbox is opt-in, fixed, and fails closed when requested.**
+
+Activation is available through `sandbox.enabled: true`, `--sandbox`, or `NEWA_SANDBOX=1`. CLI wins over environment, which wins over YAML. There is deliberately no per-syscall configuration: a small fixed profile is easier to review and cannot be accidentally widened by a typo.
+
+Timing is part of the security model:
+
+1. `prepare_sandbox()` sets `PR_SET_NO_NEW_PRIVS` before capture/hopper threads are created, so every thread inherits it.
+2. Privileged setup opens pcap and nl80211 handles, and all worker threads start.
+3. Optional privilege drop runs.
+4. `install_sandbox()` loads an allowlist with `SCMP_FLTATR_CTL_TSYNC`, so the filter applies to every existing thread.
+5. No code path creates a new thread after installation. In particular, `clone3()` is denied because libseccomp cannot inspect its flag structure; glibc otherwise uses `clone3()` for `std::thread`.
+
+The default action is `SCMP_ACT_ERRNO(EPERM)`. Allowed calls cover startup-independent runtime work: file/SQLite/evidence I/O, signal and scheduling primitives, futex, time, memory management, logging, I/O on already-open descriptors, `AF_UNIX` sockets for syslog, and `AF_NETLINK`/`NETLINK_GENERIC` sockets for channel hopping. `clone()` is allowed only with `CLONE_THREAD`; `prctl()` is limited to `PR_SET_NAME`/`PR_GET_NAME`.
+
+Denied calls include `execve`, `execveat`, `fork`, unrestricted `clone`, `clone3`, `ptrace`, BPF/perf operations, and creation of new `AF_INET`/`AF_INET6` sockets. Generic `connect`/`sendmsg`/`recvmsg` remain allowed for syslog and netlink; without an allowed socket creation path they cannot become outbound network access.
+
+If `TSYNC`, `NO_NEW_PRIVS`, context creation, or filter loading fails, an enabled sandbox aborts the run instead of continuing unsandboxed. In live modes the already-started capture and hopper threads are stopped before returning the error.
+
+Limitations: this is a syscall filter, not a path or capability policy. It does not restrict which already-open files or descriptors may be used, and it does not replace privilege drop, filesystem permissions, or a service manager's capability bounding set. Sandbox state is startup-only and is never changed by `SIGHUP`.
+
 ## Rule override decisions
 
 Decision: **validate rule overrides at load time and map only five rule IDs to detector thresholds.**
@@ -182,8 +204,8 @@ Out of scope and intentionally absent:
 - any frame transmission, injection, active scanning, deauthentication generation, or replay generation
 - credential cracking or payload/content decoding
 - external reputation services or network calls
-- dashboard, seccomp profile, and packaging
+- dashboard and packaging
 
 ## Test coverage
 
-Phase 2A added focused tests for rule loading and validation, override application, YAML defaults, CLI/environment/YAML precedence, mode-specific validation, config discovery, privacy pseudonyms, trust scoring, evidence pcap writing, pipeline enrichment, and stderr console routing. Phase 2B adds SQLite round-trip and field-preservation checks, filter/count/prune coverage, read-only and schema-version rejection, bounded sink retention, history config/environment loading, and query CLI parsing. The pcap golden fixture was refreshed intentionally in Phase 2A to reflect pseudonymous client addresses, real trust scores, and empty evidence references; Phase 2B does not change it.
+Phase 2A added focused tests for rule loading and validation, override application, YAML defaults, CLI/environment/YAML precedence, mode-specific validation, config discovery, privacy pseudonyms, trust scoring, evidence pcap writing, pipeline enrichment, and stderr console routing. Phase 2B adds SQLite round-trip and field-preservation checks, filter/count/prune coverage, read-only and schema-version rejection, bounded sink retention, history config/environment loading, and query CLI parsing. Phase 2C adds sandbox config/environment/CLI precedence, opt-in no-op behavior, and a forked child that verifies allowed file/netlink calls still work while `AF_INET` sockets and `execve` return `EPERM`. The pcap golden fixture was refreshed intentionally in Phase 2A to reflect pseudonymous client addresses, real trust scores, and empty evidence references; Phases 2B and 2C do not change it.

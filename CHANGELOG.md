@@ -2,6 +2,32 @@
 
 All notable changes to `notEvilWifianymore` are documented here. The project follows semantic versioning for the package version; phase headings describe increments within `0.1.0`.
 
+## Phase 2C - 2026-11-28
+
+An opt-in, restrictive libseccomp sandbox for the passive WIDS. No offensive capability was added.
+
+### Added
+
+- Fixed libseccomp allowlist with default `SCMP_ACT_ERRNO(EPERM)`, `PR_SET_NO_NEW_PRIVS`, and `TSYNC` applied across all existing worker threads.
+- Opt-in activation via `sandbox.enabled: true`, `--sandbox`, and `NEWA_SANDBOX=1`; CLI > environment > YAML precedence.
+- `newa::prepare_sandbox()`/`newa::install_sandbox()` with fail-closed error reporting and cleanup of started threads when activation fails.
+- Build dependency on `libseccomp` via `pkg_check_modules(... REQUIRED libseccomp)`.
+- Three GoogleTest cases covering sandbox configuration/CLI/environment loading, opt-in no-op behavior, and in-child enforcement of allowed file/netlink calls versus denied `AF_INET` sockets and `execve`.
+- Documentation updates in `README.md` and `docs/ARCHITECTURE.md`.
+
+### Changed
+
+- Live modes now set `PR_SET_NO_NEW_PRIVS` before worker threads start, then install the filter after privileged handles, privilege drop, and thread startup are complete. No `clone3()` call is needed after activation.
+- Sandbox state is reported by `--dry-run`; enabling it is fatal if the kernel/libseccomp cannot install the filter.
+- Sandbox settings are startup-only and are not changed by `SIGHUP` reload.
+- Expected test count increased from 75 to 78.
+
+### Non-goals
+
+- No TX, injection, replay generation, deauthentication generation, credential cracking, or payload parsing was added.
+- The sandbox is a syscall filter, not a path allowlist; privilege drop and file permissions remain separate controls.
+- Scenario generation, dashboard, and packaging remain future phases.
+
 ## Phase 2B - 2026-11-28
 
 Local, passive SQLite alert history with query/export. No offensive capability was added.

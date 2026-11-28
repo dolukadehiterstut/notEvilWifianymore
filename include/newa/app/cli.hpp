@@ -47,6 +47,7 @@ struct CliOptions {
   bool adaptive_dwell = false;
   bool evidence = false;
   bool history = false;
+  bool sandbox = false;
   bool query_json = false;
   bool query_count = false;
   bool syslog = false;

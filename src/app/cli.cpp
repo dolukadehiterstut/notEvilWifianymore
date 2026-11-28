@@ -129,6 +129,9 @@ bool load_effective_config(const CliOptions& options, Config& config, std::strin
   if (options.history) {
     config.history.enabled = true;
   }
+  if (options.sandbox) {
+    config.sandbox.enabled = true;
+  }
   if (!options.history_max_rows_text.empty()) {
     if (!parse_positive_size(options.history_max_rows_text, config.history.max_rows,
                              "--history-max-rows", error)) {
@@ -223,6 +226,8 @@ bool parse_cli(int argc, char* argv[], CliOptions& options, std::string& error) 
                       "Persist emitted alerts to the SQLite history database");
     command->add_option("--history-max-rows", options.history_max_rows_text,
                         "Maximum retained alert rows (oldest first)");
+    command->add_flag("--sandbox", options.sandbox,
+                      "Enable the opt-in libseccomp syscall sandbox");
     command->add_flag("-v,--verbose", options.verbose_count,
                       "Increase log verbosity (repeatable)");
     command->add_flag("-q,--quiet", options.quiet, "Reduce log verbosity");

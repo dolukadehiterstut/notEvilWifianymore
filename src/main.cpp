@@ -24,6 +24,7 @@
 #include "newa/capture/channel_hopper.hpp"
 #include "newa/core/log.hpp"
 #include "newa/core/privileges.hpp"
+#include "newa/core/seccomp.hpp"
 #include "newa/core/time.hpp"
 #include "newa/db/sqlite_history.hpp"
 #include "newa/db/sqlite_sink.hpp"
@@ -178,6 +179,18 @@ bool apply_reload(const newa::CliOptions& options, newa::Pipeline& pipeline,
   return true;
 }
 
+bool activate_sandbox(const newa::CliOptions& options) {
+  std::string error;
+  if (!newa::install_sandbox(options.config.sandbox, &error)) {
+    newa::log_error("sandbox activation failed: {}", error);
+    return false;
+  }
+  if (options.config.sandbox.enabled) {
+    newa::log_info("libseccomp sandbox enabled (deny by default, EPERM, TSYNC)");
+  }
+  return true;
+}
+
 int run_learn(const newa::CliOptions& options) {
   newa::Config config = options.config;
   const auto target = newa::privilege_target_from_environment();
@@ -199,6 +212,13 @@ int run_learn(const newa::CliOptions& options) {
     return 1;
   }
   capture.start();
+  // All worker threads now exist; the TSYNC filter covers them too, and no
+  // clone3() call is needed after the policy is active.
+  if (!activate_sandbox(options)) {
+    capture.stop();
+    hopper.stop();
+    return 1;
+  }
 
   newa::BaselineLearner learner(config.learn_ssids);
   auto console = std::make_shared<newa::ConsoleOutput>(true, json_stdout(options));
@@ -281,6 +301,11 @@ int run_monitor(const newa::CliOptions& options) {
     return 1;
   }
   capture.start();
+  if (!activate_sandbox(options)) {
+    capture.stop();
+    hopper.stop();
+    return 1;
+  }
 
   auto last_report = std::chrono::steady_clock::now();
   auto last_tick = std::chrono::steady_clock::now();
@@ -368,6 +393,9 @@ int run_replay(const newa::CliOptions& options) {
     newa::log_error("unsupported capture link type {}", link_type);
     return 1;
   }
+  if (!activate_sandbox(options)) {
+    return 1;
+  }
 
   std::uint64_t frames = 0;
   std::uint64_t malformed = 0;
@@ -403,6 +431,9 @@ int run_replay(const newa::CliOptions& options) {
 }
 
 int run_baseline_diff(const newa::CliOptions& options) {
+  if (!activate_sandbox(options)) {
+    return 1;
+  }
   newa::Baseline left;
   newa::Baseline right;
   std::string error;
@@ -448,6 +479,9 @@ int run_baseline_diff(const newa::CliOptions& options) {
 }
 
 int run_query(const newa::CliOptions& options) {
+  if (!activate_sandbox(options)) {
+    return 1;
+  }
   std::string error;
   newa::SqliteHistory history(options.config.database_path, &error, false);
   if (!history.is_open()) {
@@ -557,6 +591,7 @@ int main(int argc, char* argv[]) {
                 << " ms, history: " << (options.config.history.enabled ? "on" : "off")
                 << " (" << options.config.database_path
                 << ", max_rows=" << options.config.history.max_rows << ")"
+                << ", sandbox: " << (options.config.sandbox.enabled ? "on" : "off")
                 << ", source: " << options.config_source << ")\n";
       return 0;
     }
@@ -564,6 +599,11 @@ int main(int argc, char* argv[]) {
       std::cerr << "Configuration error: " << item << '\n';
     }
     return 2;
+  }
+
+  if (!newa::prepare_sandbox(options.config.sandbox, &error)) {
+    newa::log_error("sandbox preparation failed: {}", error);
+    return 1;
   }
 
   print_banner();

@@ -228,6 +228,9 @@ Config Config::load(const std::string& path, std::string* error) {
     const YAML::Node privacy = root["privacy"];
     config.privacy.raw_macs = bool_or(privacy, "raw_macs", config.privacy.raw_macs);
 
+    const YAML::Node sandbox = root["sandbox"];
+    config.sandbox.enabled = bool_or(sandbox, "enabled", config.sandbox.enabled);
+
     const YAML::Node capture = root["capture"];
     config.channels = frequency_vector(capture, "channels");
     config.dwell_ms = value_or(capture, "dwell_ms", config.dwell_ms);
@@ -377,6 +380,7 @@ void Config::apply_environment() {
   log_file = env_string("NEWA_LOG_FILE", log_file);
   rules_path = env_string("NEWA_RULES", rules_path);
   privacy.raw_macs = env_bool("NEWA_RAW_MACS", privacy.raw_macs);
+  sandbox.enabled = env_bool("NEWA_SANDBOX", sandbox.enabled);
 
   const std::string severity = env_string("NEWA_MIN_SEVERITY", {});
   if (!severity.empty()) {

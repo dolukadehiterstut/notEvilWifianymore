@@ -51,6 +51,7 @@ find_package(SQLite3 REQUIRED)
 pkg_check_modules(PCAP IMPORTED_TARGET REQUIRED libpcap)
 pkg_check_modules(NL3 IMPORTED_TARGET REQUIRED libnl-3.0)
 pkg_check_modules(NLGENL IMPORTED_TARGET REQUIRED libnl-genl-3.0)
+pkg_check_modules(SECCOMP IMPORTED_TARGET REQUIRED libseccomp)
 
 include(FetchContent)
 set(FETCHCONTENT_QUIET OFF)
@@ -106,6 +107,7 @@ set(NEWA_CORE_SOURCES
   src/core/log.cpp
   src/core/types.cpp
   src/core/privileges.cpp
+  src/core/seccomp.cpp
   src/parse/radiotap.cpp
   src/parse/dot11.cpp
   src/parse/ies.cpp
@@ -144,7 +146,8 @@ add_library(newa_core STATIC ${NEWA_CORE_SOURCES})
 target_include_directories(newa_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(newa_core
   PUBLIC nlohmann_json::nlohmann_json spdlog::spdlog CLI11::CLI11 yaml-cpp
-         SQLite3::SQLite3 Threads::Threads PkgConfig::PCAP PkgConfig::NL3 PkgConfig::NLGENL)
+         SQLite3::SQLite3 Threads::Threads PkgConfig::PCAP PkgConfig::NL3 PkgConfig::NLGENL
+         PkgConfig::SECCOMP)
 newa_warnings(newa_core)
 newa_sanitizers(newa_core)
 

@@ -8,7 +8,7 @@
 
 - Repository: <https://github.com/dolukadehiterstut/notEvilWifianymore.git>
 - Binary / CLI: `notevilwifianymore`
-- Version: `0.1.0` (Phase 2B history/query)
+- Version: `0.1.0` (Phase 2C seccomp sandbox)
 - Language: C++17
 - Alert schema: `1.0`
 - History schema: `1`
@@ -25,6 +25,7 @@
 - [Command-line reference](#command-line-reference)
 - [Configuration](#configuration)
 - [Environment variables](#environment-variables)
+- [Sandbox](#sandbox)
 - [Baselines](#baselines)
 - [Alerts and JSONL output](#alerts-and-jsonl-output)
 - [Alert history and query](#alert-history-and-query)
@@ -55,6 +56,7 @@
 - Optionally persist emitted alerts to a local SQLite history database and query/export them later.
 - Reload detector, alert, privacy, rule, and evidence settings on `SIGHUP` after validating them.
 - Optionally drop root privileges after opening capture and channel-control handles.
+- Optionally install a restrictive `libseccomp` syscall sandbox after all privileged setup is complete.
 
 ### It does not
 
@@ -73,7 +75,7 @@ An evil-twin or deauth detector must observe frames; it does not need to transmi
 
 ## Status
 
-Phase 2B keeps the complete passive Phase 1/2A core and adds local alert history with a query/export CLI:
+Phase 2C keeps the complete passive Phase 1/2A/2B core and adds an opt-in syscall sandbox:
 
 | Area | Included now |
 |---|---|
@@ -88,13 +90,14 @@ Phase 2B keeps the complete passive Phase 1/2A core and adds local alert history
 | Privacy | Salted client pseudonyms by default; BSSIDs and group addresses stay readable |
 | Evidence | Opt-in bounded pcap ring with deterministic `newa-<alert-id>-<sequence>.pcap` references |
 | History | Opt-in SQLite alert store (schema `1`), `0600` permissions, bounded retention, parameterized queries |
+| Sandbox | Opt-in libseccomp allowlist; default `EPERM`, `PR_SET_NO_NEW_PRIVS`, `TSYNC` across worker threads |
 | Configuration | Auto-discovery, CLI > env > YAML precedence, per-mode validation, validated `SIGHUP` reload |
 | Output | Console view (stderr with JSONL stdout) + JSON Lines file/stdout + SQLite query/export |
-| CLI | `learn`, `monitor`, `replay`, `baseline-diff`, `query`, `--db`, `--history`, `--history-max-rows`, `--dry-run`, `--json-log`, `--raw-macs`, `--min-severity`, `--rules`, `--evidence` |
+| CLI | `learn`, `monitor`, `replay`, `baseline-diff`, `query`, `--db`, `--history`, `--history-max-rows`, `--sandbox`, `--dry-run`, `--json-log`, `--raw-macs`, `--min-severity`, `--rules`, `--evidence` |
 | Docs | `docs/ARCHITECTURE.md`, `docs/SCHEMA.md`, `config/rules.example.yaml`, `CHANGELOG.md` |
-| Tests | GoogleTest suite (75 tests) plus a real pcap golden replay |
+| Tests | GoogleTest suite (78 tests) plus a real pcap golden replay |
 
-Not included yet: seccomp sandboxing, scenario generator, dashboard, and packaging.
+Not included yet: scenario generator, dashboard, and packaging.
 
 The alert JSON schema remains `1.0`; Phase 2A filled existing `trust_score` and `evidence_ref` fields instead of adding new ones. The SQLite database has its own `history_schema = 1` metadata key and stores only those same alert fields — no frame payloads or credentials.
 
@@ -217,6 +220,7 @@ See [Alert history and query](#alert-history-and-query) for filters, export, and
 | CLI11 | Command line parsing | Found on system or fetched v2.4.2 |
 | yaml-cpp | Configuration parsing | Found on system or fetched 0.8.0 |
 | SQLite3 | Optional alert history and query | `libsqlite3-dev`; required by CMake via `find_package(SQLite3 REQUIRED)` |
+| libseccomp | Opt-in syscall sandbox | `libseccomp-dev`; required by CMake via `pkg_check_modules(... REQUIRED libseccomp)` |
 | GoogleTest | Tests | Found on system or fetched v1.14.0 |
 
 Debian/Ubuntu example:
@@ -224,14 +228,14 @@ Debian/Ubuntu example:
 ```bash
 sudo apt update
 sudo apt install -y build-essential cmake ninja-build pkg-config \
-  libpcap-dev libnl-3-dev libnl-genl-3-dev libyaml-cpp-dev nlohmann-json3-dev libsqlite3-dev
+  libpcap-dev libnl-3-dev libnl-genl-3-dev libyaml-cpp-dev nlohmann-json3-dev libsqlite3-dev libseccomp-dev
 ```
 
 Fedora example:
 
 ```bash
 sudo dnf install -y gcc-c++ cmake ninja-build pkgconf-pkg-config \
-  libpcap-devel libnl3-devel yaml-cpp-devel json-devel sqlite-devel
+  libpcap-devel libnl3-devel yaml-cpp-devel json-devel sqlite-devel libseccomp-devel
 ```
 
 spdlog, CLI11, and GoogleTest are downloaded automatically when not found. The build also applies a small compatibility patch to yaml-cpp 0.8.0 for newer CMake/GCC toolchains.
@@ -317,6 +321,7 @@ These are accepted by `learn`, `monitor`, `replay`, `baseline-diff`, and `query`
 | `--db PATH` | SQLite history path; overrides `database:` and enables history. |
 | `--history` | Enable persistence to the configured `database:` path (or `--db`). |
 | `--history-max-rows N` | Maximum retained alert rows; oldest rows are pruned. Must be greater than zero. |
+| `--sandbox` | Install the opt-in libseccomp syscall sandbox before processing starts. |
 | `-v, --verbose` | Increase log verbosity; repeatable. |
 | `-q, --quiet` | Reduce log verbosity to warnings and errors. |
 | `--dry-run` | Validate configuration and exit; opens no interfaces. |
@@ -426,6 +431,11 @@ database: /var/lib/notevilwifianymore/history.sqlite
 history:
   enabled: false
   max_rows: 100000
+
+# Seccomp is off by default. Enable with this key, --sandbox, or NEWA_SANDBOX.
+# The profile is fixed and startup-only; SIGHUP reload does not change it.
+sandbox:
+  enabled: false
 
 # JSON Lines alert destination. Use "-" for stdout.
 json_log: /var/log/notevilwifianymore/alerts.jsonl
@@ -558,6 +568,7 @@ Environment overrides are applied **after** YAML loading and **before** explicit
 | `NEWA_EVIDENCE_DIR` | `evidence.directory:` | Evidence directory |
 | `NEWA_HISTORY` | `history.enabled:` | Set to `1`/`true`/`yes`/`on` to enable SQLite history |
 | `NEWA_HISTORY_MAX_ROWS` | `history.max_rows:` | Maximum retained alert rows |
+| `NEWA_SANDBOX` | `sandbox.enabled:` | Set to `1`/`true`/`yes`/`on` to enable the syscall sandbox |
 | `NEWA_LOG_FILE` | `log_file:` | spdlog file sink |
 | `NEWA_CLIENT_SALT` | `client_salt:` | Salt for derived client pseudonyms |
 | `NEWA_DROP_UID` | — | Opt-in privilege drop UID |
@@ -571,6 +582,33 @@ Example:
 sudo env NEWA_DROP_UID=1000 NEWA_DROP_GID=1000 \
   ./build/Release/notevilwifianymore monitor -i wlan0
 ```
+
+---
+
+## Sandbox
+
+The libseccomp sandbox is **off by default**. Enable it with `--sandbox`, `NEWA_SANDBOX=1`, or `sandbox.enabled: true`. Precedence is CLI > environment > YAML, as with other settings. There are no tunable profile knobs: the profile is fixed so operators do not accidentally allow dangerous syscalls.
+
+```bash
+sudo NEWA_DROP_UID=1000 NEWA_DROP_GID=1000 NEWA_SANDBOX=1 \
+  ./build/Release/notevilwifianymore monitor -i wlan0
+```
+
+### What the profile does
+
+- Sets `PR_SET_NO_NEW_PRIVS` before worker threads start, so no later `execve` can regain privileges and `TSYNC` can apply the filter to every thread.
+- Installs after pcap/netlink handles are opened, after optional privilege drop, and after all worker threads exist. This avoids needing `clone3()` after the filter is active.
+- Applies an allowlist with `TSYNC`. Denied syscalls return `EPERM` rather than killing the process, so failures are visible in logs and counters.
+- Allows file reads/writes, SQLite WAL/SHM I/O, evidence writes, baseline saves, query output, signal handling, scheduling/futex operations, syslog (`AF_UNIX`), generic netlink sockets, and I/O on already-open pcap/netlink descriptors.
+- Denies process execution (`execve`/`execveat`), `fork`/unrestricted `clone`, `clone3`, `ptrace`, BPF/perf interfaces, and creation of new `AF_INET`/`AF_INET6` sockets. `clone()` is allowed only with `CLONE_THREAD`.
+
+### Operational notes
+
+- If sandbox installation fails on an explicitly enabled run, the process exits with an error; it does not silently continue unsandboxed.
+- The sandbox is a syscall filter, not a path allowlist. Combine it with `NEWA_DROP_UID`/`NEWA_DROP_GID`, restricted file permissions, and a service manager unit for defence in depth.
+- Sandbox state is startup-only. `SIGHUP` reload will not install, remove, or alter the filter; restart the process to change it.
+- `--dry-run` reports `sandbox: on|off` and does not install the filter.
+- The build requires `libseccomp` development headers even when the sandbox is disabled at runtime.
 
 ---
 
@@ -852,11 +890,12 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for decisions, invariants, an
 ### Privilege model
 
 1. Process starts with enough privilege to open pcap handles and resolve/set nl80211 channels.
-2. Capture and hopper handles are opened.
-3. If `NEWA_DROP_UID` and `NEWA_DROP_GID` are set, the process uses `PR_SET_KEEPCAPS`, clears supplementary groups, then calls `setgid`/`setuid`.
-4. Capture threads start and analysis begins.
+2. If sandboxing is requested, `PR_SET_NO_NEW_PRIVS` is set before any worker thread is created.
+3. Capture and hopper handles are opened, and worker threads start.
+4. If `NEWA_DROP_UID` and `NEWA_DROP_GID` are set, the process uses `PR_SET_KEEPCAPS`, clears supplementary groups, then calls `setgid`/`setuid`.
+5. If sandboxing is requested, the seccomp filter is installed with `TSYNC` across all existing threads; then analysis begins.
 
-Without the environment variables, no privilege drop occurs. A service manager should supply ambient capabilities (`CAP_NET_RAW`, `CAP_NET_ADMIN`) if you use a non-root unit.
+Without the environment variables, no privilege drop occurs. A service manager should supply ambient capabilities (`CAP_NET_RAW`, `CAP_NET_ADMIN`) if you use a non-root unit. Without `--sandbox`/`NEWA_SANDBOX`/`sandbox.enabled`, no syscall filter is installed.
 
 ### Why detectors are split into headers and `.cpp` files
 
@@ -930,6 +969,7 @@ Type=simple
 User=root
 Environment=NEWA_DROP_UID=1000
 Environment=NEWA_DROP_GID=1000
+Environment=NEWA_SANDBOX=1
 Environment=NEWA_JSON_LOG=/var/log/notevilwifianymore/alerts.jsonl
 AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
 CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN
@@ -946,6 +986,7 @@ Notes:
 - The interface must already be in monitor mode, or a precursor unit/`iw` command must set it up.
 - `CAP_NET_RAW` is needed for pcap; `CAP_NET_ADMIN` is needed for channel hopping.
 - If you do not want privilege drop, remove the `NEWA_DROP_*` lines.
+- Remove `NEWA_SANDBOX=1` only if your kernel lacks seccomp/`TSYNC` support; a failed explicit sandbox request is fatal by design.
 - Use `--syslog` or `log_file:` for operational logs; keep JSONL separate for machine parsing.
 - Send `SIGHUP` to reload validated configuration without restarting. Invalid configs are rejected and the running pipeline is left unchanged.
 - If evidence is enabled, create and protect the evidence directory before starting the service.
@@ -960,7 +1001,7 @@ Run the full suite:
 ctest --test-dir build/Release --output-on-failure
 ```
 
-Expected result in the verified build: **75/75 tests passed**.
+Expected result in the verified build: **78/78 tests passed**.
 
 The suite includes a real `tests/fixtures/sample.pcap` capture (radiotap link type, 67 frames) with two golden files:
 
@@ -991,7 +1032,7 @@ Expected version output:
 notEvilWifianymore 0.1.0 (passive 802.11 WIDS)
 ```
 
-The test suite covers radiotap alignment and extended bitmaps, 802.11 header/fixed-body parsing, IE/security fingerprinting (including real big-endian RSN AKM selectors), all 13 detectors, baseline save/load/indexing/clock estimation, alert dedup/cooldown/rate limiting, YAML/environment/CLI precedence, rule overrides, case-insensitive severities, privacy pseudonyms, explainable trust scoring, bounded evidence pcap artefacts, stderr console routing, mode-specific validation, SQLite insert/query/count/prune, read-only and schema-error handling, bounded sinks, history config/CLI options, and an end-to-end pcap golden replay.
+The test suite covers radiotap alignment and extended bitmaps, 802.11 header/fixed-body parsing, IE/security fingerprinting (including real big-endian RSN AKM selectors), all 13 detectors, baseline save/load/indexing/clock estimation, alert dedup/cooldown/rate limiting, YAML/environment/CLI precedence, rule overrides, case-insensitive severities, privacy pseudonyms, explainable trust scoring, bounded evidence pcap artefacts, stderr console routing, mode-specific validation, SQLite insert/query/count/prune, read-only and schema-error handling, bounded sinks, history config/CLI options, sandbox config/CLI options, opt-in enforcement in a child process, and an end-to-end pcap golden replay.
 
 ---
 
@@ -1010,6 +1051,8 @@ The test suite covers radiotap alignment and extended bitmaps, 802.11 header/fix
 | Too many duplicate alerts | Dedup/cooldown too short | Increase `alerts.dedup_window_ms` and `rule_cooldown_ms` |
 | `ET-004` after firmware upgrade | Legitimate IE fingerprint change | Re-learn the baseline for that SSID |
 | `ET-008` in a dense area | Many real APs | Raise `beacon_flood_bssids/ssids` |
+| `sandbox activation failed: cannot enable seccomp thread synchronisation` | Kernel/libseccomp lacks `TSYNC` | Upgrade the kernel/libseccomp or disable the sandbox |
+| `EPERM` in alerts/logs after enabling `--sandbox` | A code path needs a syscall outside the fixed allowlist | Check the syscall in `strace -f -e trace=all`; report it rather than widening the profile ad hoc |
 
 Useful inspection commands:
 
@@ -1024,9 +1067,8 @@ capsh --print | grep -E 'cap_net_(raw|admin)'
 
 ## Roadmap
 
-Phase 2B ends at a hardened, passive detection core with local alert history and query/export. Later phases are expected to add:
+Phase 2C ends at a hardened, passive detection core with local alert history, query/export, and an opt-in seccomp sandbox. Later phases are expected to add:
 
-- libseccomp sandbox profile.
 - Deterministic scenario generator and larger regression captures.
 - Web dashboard / SIEM adapter.
 - Packaging for common distributions.

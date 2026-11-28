@@ -9,6 +9,7 @@
 #include "newa/alert/alert_manager.hpp"
 #include "newa/alert/evidence.hpp"
 #include "newa/alert/rules.hpp"
+#include "newa/core/seccomp.hpp"
 #include "newa/detect/detector.hpp"
 
 namespace newa {
@@ -32,6 +33,7 @@ struct Config {
   std::string rules_path;
   EvidenceConfig evidence;
   HistoryConfig history;
+  SandboxConfig sandbox;
   std::vector<std::string> learn_ssids;
   std::string client_salt = "notevilwifianymore";
   PrivacyConfig privacy;
