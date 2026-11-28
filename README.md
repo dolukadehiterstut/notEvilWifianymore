@@ -13,7 +13,7 @@
 
 - Repository: <https://github.com/dolukadehiterstut/notEvilWifianymore.git>
 - Binary / CLI: `notevilwifianymore`
-- Version: `0.1.0` (feature phase 2C; delivery phase 3A; validation phase 3C)
+- Version: `0.1.0` (feature phase 2C; delivery phase 3A; validation phase 3C; packaging phase 3D)
 - Language: C++17
 - Alert schema: `1.0`
 - History schema: `1`
@@ -31,6 +31,7 @@
 - [What to do when an alert fires](#what-to-do-when-an-alert-fires)
 - [Everyday operator recipes](#everyday-operator-recipes)
 - [Build from source](#build-from-source)
+- [Arch Linux packaging](#arch-linux-packaging)
 - [Command-line reference](#command-line-reference)
 - [Configuration](#configuration)
 - [Environment variables](#environment-variables)
@@ -80,7 +81,7 @@
 - Inject, replay, forge deauthentication frames, or run crackers.
 - Decode or store data-payload contents such as credentials. The optional evidence pcap contains raw captured bytes, but no payload parser or credential decoder exists.
 - Scan by probing; it does not transmit probe requests.
-- Provide a dashboard or packaging yet — those are later phases.
+- Provide a dashboard yet; Arch Linux packaging is available under [`packaging/arch/`](packaging/arch/).
 
 ### Why "listen-only" matters
 
@@ -122,7 +123,7 @@ There is no cloud service, account, external reputation lookup, or outbound netw
 
 ## Status
 
-Phase 3C extends the passive Phase 1/2A/2B/2C/3A/3B core with offline detection validation: benign false-positive benchmarks, multi-adapter capture merging, and golden regression suites. Runtime capture and detection behavior is unchanged from Phase 2C:
+Phase 3D extends the passive Phase 1/2A/2B/2C/3A/3B/3C core with Arch Linux packaging, reproducible release artefacts, and checksum verification. Runtime capture and detection behavior is unchanged from Phase 2C:
 
 | Area | Included now |
 |---|---|
@@ -143,12 +144,13 @@ Phase 3C extends the passive Phase 1/2A/2B/2C/3A/3B core with offline detection 
 | Scenario generation | Ten fixed offline captures with generated baseline and manifest; deterministic from `--start-us` |
 | Validation | Benign false-positive benchmarks, timestamp-merged multi-adapter captures, golden JSONL regression cases, and suite manifest schema `1` |
 | CLI | `learn`, `monitor`, `replay`, `baseline-diff`, `query`, `scenario`, `benchmark`, `regression`, `--db`, `--history`, `--history-max-rows`, `--sandbox`, `--dry-run`, `--json-log`, `--raw-macs`, `--min-severity`, `--rules`, `--evidence` |
-| Delivery | GitHub Actions CI matrix, sanitizers, coverage, sandboxed CLI smoke checks, scenario generation/replay check, validation smoke check, tag-driven releases |
+| Delivery | GitHub Actions CI matrix, sanitizers, coverage, sandboxed CLI smoke checks, scenario/validation smoke checks, packaging smoke checks, tag-driven releases |
+| Packaging | AUR-ready `PKGBUILD`/`.SRCINFO`, CMake install rules, deterministic source/binary archives, and `SHA256SUMS.txt` verification |
 | Policies | `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, issue and PR templates |
 | Docs | `docs/ARCHITECTURE.md`, `docs/SCHEMA.md`, `docs/RELEASING.md`, `config/rules.example.yaml`, `CHANGELOG.md` |
-| Tests | GoogleTest suite (94 tests), real pcap golden replay, generated scenario replay checks, and validation suite golden checks |
+| Tests | GoogleTest suite (94 cases), packaging `unittest` suite, real pcap golden replay, generated scenario replay checks, and validation suite golden checks |
 
-Not included yet: dashboard and packaging.
+Not included yet: a dashboard.
 
 The alert JSON schema remains `1.0`; Phase 2A filled existing `trust_score` and `evidence_ref` fields instead of adding new ones. The SQLite database has its own `history_schema = 1` metadata key and stores only those same alert fields — no frame payloads or credentials.
 
@@ -294,6 +296,7 @@ See [Alert history and query](#alert-history-and-query) for filters, export, and
 | SQLite3 | Optional alert history and query | `libsqlite3-dev`; required by CMake via `find_package(SQLite3 REQUIRED)` |
 | libseccomp | Opt-in syscall sandbox | `libseccomp-dev`; required by CMake via `pkg_check_modules(... REQUIRED libseccomp)` |
 | GoogleTest | Tests | Found on system or fetched v1.14.0 |
+| Python 3.10+ | Release/packaging tooling | Used by `tools/release_artifacts.py` and `tests/test_packaging.py` |
 
 Debian/Ubuntu example:
 
@@ -338,6 +341,14 @@ ctest --test-dir build/Release --output-on-failure
 
 The binary is written to `build/Release/notevilwifianymore`. CI runs these same commands across compilers and build types; see [docs/RELEASING.md](docs/RELEASING.md) for the complete workflow and release process.
 
+The install rules place the binary, docs, license, and example rules file under standard `GNUInstallDirs` locations. To stage an install without touching the live system:
+
+```bash
+DESTDIR=/tmp/newa-install cmake --install build/Release
+```
+
+Installed paths include `usr/bin/notevilwifianymore`, `usr/share/doc/notevilwifianymore/`, `usr/share/licenses/notevilwifianymore/LICENSE`, and `usr/share/notevilwifianymore/rules.example.yaml` under the staging root.
+
 ### Sanitizer and coverage presets
 
 ```bash
@@ -348,6 +359,20 @@ cmake --preset Coverage && cmake --build --preset Coverage && ctest --preset Cov
 ```
 
 Or use the CMake options directly: `NEWA_ENABLE_ASAN`, `NEWA_ENABLE_UBSAN`, `NEWA_ENABLE_TSAN`, `NEWA_ENABLE_COVERAGE`.
+
+## Arch Linux packaging
+
+AUR-ready metadata lives in [`packaging/arch/`](packaging/arch/). It builds from the tagged, byte-reproducible source tarball and pins that archive's SHA-256 checksum; it never builds from live capture state or a mutable working tree.
+
+Once the package is published to the AUR:
+
+```bash
+paru -S notevilwifianymore
+# or
+yay -S notevilwifianymore
+```
+
+For a manual build, copy `PKGBUILD` and `.SRCINFO` into an empty directory and run `makepkg -si`. See [`packaging/arch/README.md`](packaging/arch/README.md) for the checksum policy and release-update procedure.
 
 ---
 
@@ -1372,7 +1397,7 @@ Never commit credentials, tokens, or sudo passwords to the repository. If a secr
 
 ## Operations / service example
 
-Phase 3A still does not ship packaging, but a systemd unit can be written manually. Adjust paths and user/group to your system.
+Arch packaging builds from the release tarball with `/usr` install paths. A systemd unit is not included in the package, so it can be written manually. Adjust paths and user/group to your system.
 
 ```ini
 [Unit]
@@ -1417,9 +1442,18 @@ Run the full suite:
 ctest --test-dir build/Release --output-on-failure
 ```
 
-Expected result in the verified build: **94/94 tests passed**.
+Expected result in the verified build: **95/95 CTest tests passed** (94 GoogleTest cases plus the packaging `unittest` suite).
 
-CI runs the same suite on GCC/Clang Debug/Release builds, then runs ASan, UBSan, TSan, coverage, and sandboxed CLI smoke-check jobs. See [docs/RELEASING.md](docs/RELEASING.md#ci-workflow) for details.
+The packaging suite can also be run directly:
+
+```bash
+NEWA_REPO_ROOT="$PWD" NEWA_RELEASE_SCRIPT="$PWD/tools/release_artifacts.py" \
+  python3 tests/test_packaging.py
+```
+
+It checks deterministic archive rebuilds, tar metadata normalization, checksum tampering, unsafe checksum filenames, `SOURCE_DATE_EPOCH` precedence, and `PKGBUILD`/`.SRCINFO` consistency.
+
+CI runs the same suite on GCC/Clang Debug/Release builds, then runs ASan, UBSan, TSan, coverage, sandboxed CLI smoke checks, and a packaging/install smoke job. See [docs/RELEASING.md](docs/RELEASING.md#ci-workflow) for details.
 
 The suite includes a real `tests/fixtures/sample.pcap` capture (radiotap link type, 67 frames) with two golden files:
 
@@ -1575,11 +1609,11 @@ capsh --print | grep -E 'cap_net_(raw|admin)'
 
 ## Roadmap
 
-Phase 3C adds offline false-positive benchmarks, multi-adapter capture merging, and golden regression suites without changing the passive detection core. Later phases are expected to add:
+Phase 3D adds AUR packaging, reproducible release archives, and checksum verification without changing the passive detection core. Later phases are expected to add:
 
 - Additional operator-supplied, redacted regression captures and scenario variants.
 - Web dashboard / SIEM adapter.
-- Packaging for common distributions and service units/man pages.
+- Packaging for additional distributions and service units/man pages.
 
 Non-goals remain constant: no TX, no injection, no credential recovery, no offensive tooling.
 

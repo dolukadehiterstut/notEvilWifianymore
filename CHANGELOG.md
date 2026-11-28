@@ -2,6 +2,32 @@
 
 All notable changes to `notEvilWifianymore` are documented here. The project follows semantic versioning for the package version; phase headings describe increments within `0.1.0`.
 
+## Phase 3D - 2026-11-28
+
+Arch Linux packaging, reproducible release archives, and release checksum verification. No live-capture, radio, detector, or schema behavior changed.
+
+### Added
+
+- `tools/release_artifacts.py` with `build` and `verify` subcommands. It creates byte-reproducible source/binary tarballs, normalizes tar metadata and gzip headers, writes sorted `SHA256SUMS.txt`, and validates checksum filenames and expected artefact sets.
+- AUR-ready `packaging/arch/PKGBUILD`, `packaging/arch/.SRCINFO`, and `packaging/arch/README.md`. The recipe builds only from the tagged release source tarball, pins its SHA-256, and cross-checks `SHA256SUMS.txt` in `prepare()`.
+- CMake install rules using `GNUInstallDirs` for the executable, documentation, license, and `config/rules.example.yaml`.
+- Python packaging tests registered as one CTest entry, covering deterministic rebuilds, tar normalization, AUR metadata exclusion, checksum tampering, unsafe checksum filenames, expected-file enforcement, `SOURCE_DATE_EPOCH` precedence, invalid inputs, and PKGBUILD/`.SRCINFO` consistency.
+- `packaging-smoke` CI job for packaging syntax, install layout, deterministic archives, checksum verification, and AUR checksum consistency. The release workflow now uses the release script and verifies the AUR source checksum before publishing.
+- Packaging and release documentation in `README.md`, `docs/RELEASING.md`, `docs/ARCHITECTURE.md`, `docs/SCHEMA.md`, `CONTRIBUTING.md`, `SECURITY.md`, and the pull request template.
+
+### Changed
+
+- Expected CTest count increased from 94 to 95.
+- Release notes now state that archives are rebuilt deterministically and checksums are verified.
+- The roadmap now lists Arch packaging as delivered and leaves other distributions, dashboards, service units, and man pages for later phases.
+
+### Non-goals
+
+- No TX, injection, live replay generation, deauthentication generation, credential cracking, or payload parsing was added.
+- Release archives contain no live capture, radio state, credentials, or generated attack traffic.
+- AUR metadata is excluded from the source tarball so its pinned checksum cannot become self-referential.
+- Alert schema `1.0`, baseline schema `1.0`, history schema `1`, scenario manifest schema `1`, validation suite manifest schema `1`, and all runtime detector behavior are unchanged.
+
 ## Phase 3C - 2026-11-28
 
 Offline detection validation: false-positive benchmarks, multi-adapter capture merging, and golden regression suites. No live-capture, radio, or detector behavior changed.

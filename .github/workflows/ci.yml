@@ -240,6 +240,100 @@ jobs:
             "$(grep -o '"passed_cases": [0-9]*' "$tmp_dir-regression.json" | cut -d' ' -f2)" \
             "$(grep -o '"failed_cases": [0-9]*' "$tmp_dir-regression.json" | cut -d' ' -f2)"
 
+  packaging-smoke:
+    name: Packaging smoke
+    runs-on: ubuntu-24.04
+    env:
+      CC: gcc
+      CXX: g++
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config \
+            libpcap-dev libnl-3-dev libnl-genl-3-dev libyaml-cpp-dev \
+            nlohmann-json3-dev libsqlite3-dev libseccomp-dev \
+            libgtest-dev libspdlog-dev
+
+      - name: Check packaging scripts and metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile tools/release_artifacts.py tests/test_packaging.py
+          bash -n packaging/arch/PKGBUILD
+          NEWA_REPO_ROOT="$PWD" NEWA_RELEASE_SCRIPT="$PWD/tools/release_artifacts.py" \
+            python3 tests/test_packaging.py
+
+      - name: Build and install smoke package
+        run: |
+          cmake -S . -B build/InstallSmoke -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DNEWA_BUILD_TESTS=OFF \
+            -DCMAKE_INSTALL_PREFIX=/usr
+          cmake --build build/InstallSmoke --parallel
+
+      - name: Verify installed layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          destdir="${RUNNER_TEMP}/newa-install"
+          rm -rf "$destdir"
+          DESTDIR="$destdir" cmake --install build/InstallSmoke
+          test -x "$destdir/usr/bin/notevilwifianymore"
+          test -f "$destdir/usr/share/doc/notevilwifianymore/README.md"
+          test -f "$destdir/usr/share/doc/notevilwifianymore/CHANGELOG.md"
+          test -f "$destdir/usr/share/doc/notevilwifianymore/SECURITY.md"
+          test -f "$destdir/usr/share/doc/notevilwifianymore/ARCHITECTURE.md"
+          test -f "$destdir/usr/share/doc/notevilwifianymore/RELEASING.md"
+          test -f "$destdir/usr/share/doc/notevilwifianymore/SCHEMA.md"
+          test -f "$destdir/usr/share/licenses/notevilwifianymore/LICENSE"
+          test -f "$destdir/usr/share/notevilwifianymore/rules.example.yaml"
+
+      - name: Verify deterministic archives and AUR checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^[[:space:]]*VERSION \([0-9][0-9.]*\).*$/\1/p' CMakeLists.txt | head -n 1)"
+          source_date_epoch="$(tr -d '[:space:]' < RELEASE_DATE_EPOCH)"
+          for label in first second; do
+            output="${RUNNER_TEMP}/newa-artifacts-${label}"
+            python3 tools/release_artifacts.py build \
+              --version "$version" \
+              --commit HEAD \
+              --source-date-epoch "$source_date_epoch" \
+              --binary build/InstallSmoke/notevilwifianymore \
+              --output-dir "$output"
+            python3 tools/release_artifacts.py verify \
+              --checksums "$output/SHA256SUMS.txt" \
+              --directory "$output" \
+              --expect "notevilwifianymore-${version}-source.tar.gz" \
+              --expect "notevilwifianymore-${version}-linux-x86_64.tar.gz"
+          done
+          cmp "${RUNNER_TEMP}/newa-artifacts-first/notevilwifianymore-${version}-source.tar.gz" \
+            "${RUNNER_TEMP}/newa-artifacts-second/notevilwifianymore-${version}-source.tar.gz"
+          cmp "${RUNNER_TEMP}/newa-artifacts-first/notevilwifianymore-${version}-linux-x86_64.tar.gz" \
+            "${RUNNER_TEMP}/newa-artifacts-second/notevilwifianymore-${version}-linux-x86_64.tar.gz"
+
+          source_hash="$(sha256sum "${RUNNER_TEMP}/newa-artifacts-first/notevilwifianymore-${version}-source.tar.gz" | cut -d' ' -f1)"
+          python3 - "$source_hash" <<'PY'
+          from pathlib import Path
+          import re
+          import sys
+
+          source_hash = sys.argv[1]
+          pkgbuild = Path("packaging/arch/PKGBUILD").read_text(encoding="utf-8")
+          srcinfo = Path("packaging/arch/.SRCINFO").read_text(encoding="utf-8")
+          match = re.search(r"^sha256sums=\('([0-9a-f]{64})'", pkgbuild, re.MULTILINE)
+          if match is None or match.group(1) != source_hash:
+              raise SystemExit("PKGBUILD source checksum does not match HEAD")
+          if f"\tsha256sums = {source_hash}\n" not in srcinfo:
+              raise SystemExit(".SRCINFO source checksum does not match HEAD")
+          PY
+
   sanitizers:
     name: Sanitizer / ${{ matrix.sanitizer }}
     runs-on: ubuntu-24.04

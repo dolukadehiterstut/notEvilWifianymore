@@ -23,3 +23,10 @@ newa_sanitizers(newa_tests)
 
 include(GoogleTest)
 gtest_discover_tests(newa_tests)
+
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME packaging-tests
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_packaging.py)
+set_tests_properties(packaging-tests PROPERTIES
+  ENVIRONMENT "NEWA_REPO_ROOT=${CMAKE_SOURCE_DIR};NEWA_RELEASE_SCRIPT=${CMAKE_SOURCE_DIR}/tools/release_artifacts.py"
+  WORKING_DIRECTORY ${CMAKE_BINARY_DIR})

@@ -99,28 +99,51 @@ jobs:
           grep -q '"passed_cases": 3' "${RUNNER_TEMP}/release-regression.json"
           grep -q '"failed_cases": 0' "${RUNNER_TEMP}/release-regression.json"
 
-      - name: Build release archives
+      - name: Build deterministic release archives
         shell: bash
         run: |
           set -euo pipefail
           release_version="${RELEASE_TAG#v}"
-          stage_dir="${RUNNER_TEMP}/notevilwifianymore-${release_version}"
-          mkdir -p "$stage_dir"
-          install -m 0755 build/Release/notevilwifianymore "$stage_dir/"
-          cp README.md CHANGELOG.md LICENSE "$stage_dir/"
-          cp -R config "$stage_dir/"
+          source_date_epoch="$(tr -d '[:space:]' < RELEASE_DATE_EPOCH)"
+          python3 tools/release_artifacts.py build \
+            --version "$release_version" \
+            --commit "$RELEASE_TAG" \
+            --source-date-epoch "$source_date_epoch" \
+            --binary build/Release/notevilwifianymore \
+            --output-dir "${RUNNER_TEMP}"
+          python3 tools/release_artifacts.py verify \
+            --checksums "${RUNNER_TEMP}/SHA256SUMS.txt" \
+            --directory "${RUNNER_TEMP}" \
+            --expect "notevilwifianymore-${release_version}-source.tar.gz" \
+            --expect "notevilwifianymore-${release_version}-linux-x86_64.tar.gz"
+          cat "${RUNNER_TEMP}/SHA256SUMS.txt"
 
-          tar -czf "${RUNNER_TEMP}/notevilwifianymore-${release_version}-linux-x86_64.tar.gz" \
-            -C "$RUNNER_TEMP" "notevilwifianymore-${release_version}"
-          git archive \
-            --format=tar.gz \
-            --prefix="notevilwifianymore-${release_version}/" \
-            -o "${RUNNER_TEMP}/notevilwifianymore-${release_version}-source.tar.gz" \
-            HEAD
+      - name: Check AUR checksum metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          release_version="${RELEASE_TAG#v}"
+          source_archive="notevilwifianymore-${release_version}-source.tar.gz"
+          source_hash="$(sha256sum "${RUNNER_TEMP}/${source_archive}" | cut -d' ' -f1)"
+          python3 - "$source_hash" "$release_version" <<'PY'
+          from pathlib import Path
+          import re
+          import sys
 
-          cd "$RUNNER_TEMP"
-          sha256sum notevilwifianymore-*.tar.gz > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          source_hash, version = sys.argv[1:]
+          pkgbuild = Path("packaging/arch/PKGBUILD").read_text(encoding="utf-8")
+          srcinfo = Path("packaging/arch/.SRCINFO").read_text(encoding="utf-8")
+
+          match = re.search(r"^sha256sums=\('([0-9a-f]{64})'", pkgbuild, re.MULTILINE)
+          if match is None or match.group(1) != source_hash:
+              raise SystemExit("PKGBUILD source checksum does not match the release archive")
+          if f"\tsha256sums = {source_hash}\n" not in srcinfo:
+              raise SystemExit(".SRCINFO source checksum does not match the release archive")
+          if f"pkgver={version}" not in pkgbuild:
+              raise SystemExit(f"PKGBUILD is not set to {version}")
+          if f"\tpkgver = {version}\n" not in srcinfo:
+              raise SystemExit(f".SRCINFO is not set to {version}")
+          PY
 
       - name: Write release notes
         shell: bash
@@ -138,9 +161,12 @@ jobs:
             printf '%s\n\n' '- `SHA256SUMS.txt` - checksums for both archives.'
             printf '%s\n\n' '## Verification'
             printf '%s\n' '- Built with GCC and the project strict-warning flags.'
-            printf '%s\n' '- Full GoogleTest suite passed.'
+            printf '%s\n' '- Full CTest suite passed, including packaging tests.'
             printf '%s\n' '- Sandboxed offline replay smoke check passed.'
             printf '%s\n' '- Offline validation benchmark and regression smoke checks passed.'
+            printf '%s\n' '- Archives were rebuilt deterministically and SHA256SUMS.txt was verified.'
+            printf '%s\n' '- AUR source checksum matches the published source archive.'
+            printf '\n%s\n' 'Arch packaging metadata is available under `packaging/arch/`.'
             printf '\n%s\n' 'See `CHANGELOG.md` for the detailed phase history.'
           } > "$notes"
           cat "$notes"

@@ -159,6 +159,17 @@ target_link_libraries(notevilwifianymore PRIVATE newa_core)
 newa_warnings(notevilwifianymore)
 newa_sanitizers(notevilwifianymore)
 
+include(GNUInstallDirs)
+set(NEWA_INSTALL_DOCDIR ${CMAKE_INSTALL_DATADIR}/doc/notevilwifianymore)
+set(NEWA_INSTALL_LICENSEDIR ${CMAKE_INSTALL_DATADIR}/licenses/notevilwifianymore)
+install(TARGETS notevilwifianymore RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES README.md CHANGELOG.md SECURITY.md DESTINATION ${NEWA_INSTALL_DOCDIR})
+install(FILES docs/ARCHITECTURE.md docs/RELEASING.md docs/SCHEMA.md
+        DESTINATION ${NEWA_INSTALL_DOCDIR})
+install(FILES LICENSE DESTINATION ${NEWA_INSTALL_LICENSEDIR})
+install(FILES config/rules.example.yaml
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/notevilwifianymore)
+
 if(NEWA_BUILD_TESTS)
   enable_testing()
   find_package(GTest QUIET)

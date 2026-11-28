@@ -22,7 +22,7 @@ cmake --build --preset Release --parallel
 ctest --test-dir build/Release --output-on-failure
 ```
 
-The expected Release result is **94/94 tests passed**. If you intentionally change the test count or a golden file, explain it in the pull request and `CHANGELOG.md`.
+The expected Release result is **95/95 CTest tests passed** (94 GoogleTest cases plus the packaging `unittest` suite). If you intentionally change the test count or a golden file, explain it in the pull request and `CHANGELOG.md`.
 
 ## Development workflow
 
@@ -45,9 +45,19 @@ Run these locally before requesting review:
 | Thread sanitizer | `cmake --preset TSan && cmake --build --preset TSan --parallel && ctest --test-dir build/TSan --output-on-failure -E 'SandboxTest\.EnforcesPolicyInChild'` |
 | Coverage | `cmake --preset Coverage && cmake --build --preset Coverage --parallel && ctest --test-dir build/Coverage --output-on-failure` |
 | Offline validation smoke | `./build/Release/notevilwifianymore benchmark -b tests/fixtures/office-baseline.json -r tests/fixtures/benign-office.pcap --max-alerts 0 && ./build/Release/notevilwifianymore regression -s tests/fixtures/validation-suite.json` |
+| Packaging tests | `NEWA_REPO_ROOT="$PWD" NEWA_RELEASE_SCRIPT="$PWD/tools/release_artifacts.py" python3 tests/test_packaging.py` |
+| Release artefacts | `python3 tools/release_artifacts.py build --version 0.1.0 --commit HEAD --source-date-epoch "$(tr -d '[:space:]' < RELEASE_DATE_EPOCH)" --binary build/Release/notevilwifianymore --output-dir /tmp/newa-artifacts` followed by `verify --expect` for both archives |
 | Workflow syntax | `actionlint` if `.github/workflows/` changed |
 
-The full CI workflow runs a GCC/Clang Debug/Release matrix, sanitizer jobs, a coverage job, sandboxed CLI smoke checks, and offline validation smoke checks. See [docs/RELEASING.md](docs/RELEASING.md) for details.
+The full CI workflow runs a GCC/Clang Debug/Release matrix, sanitizer jobs, a coverage job, sandboxed CLI smoke checks, offline validation smoke checks, and a packaging/install smoke job. See [docs/RELEASING.md](docs/RELEASING.md) for details.
+
+## Packaging changes
+
+- Any change to a file included in the source tarball requires a new pinned source hash in `packaging/arch/PKGBUILD` and `packaging/arch/.SRCINFO`.
+- AUR metadata under `packaging/arch/` is excluded from the tarball; editing it does not change the source hash.
+- Keep `PKGBUILD` and `.SRCINFO` in sync with `makepkg --printsrcinfo`; the packaging tests check name, version, source URLs, and checksum entries.
+- Never point a release recipe at a mutable branch, working tree, live capture, or radio state. Use the immutable tagged source archive.
+- Describe packaging, checksum-format, or install-path changes in `CHANGELOG.md` and `docs/RELEASING.md`.
 
 ## Adding or changing a detector
 

@@ -1,15 +1,16 @@
-# Architecture and Phase 3C decisions
+# Architecture and Phase 3D decisions
 
 This document describes the runtime architecture of `notEvilWifianymore` and records the defensive interpretation chosen where the Phase 2A/2B requirements were ambiguous.
 
 ## Scope and invariants
 
-`notEvilWifianymore` is a receive-only 802.11 WIDS. The Phase 2A hardening, Phase 2B history layer, Phase 2C sandbox, Phase 3A delivery automation, Phase 3B offline scenario generator, and Phase 3C offline validation keep these invariants:
+`notEvilWifianymore` is a receive-only 802.11 WIDS. The Phase 2A hardening, Phase 2B history layer, Phase 2C sandbox, Phase 3A delivery automation, Phase 3B offline scenario generator, Phase 3C offline validation, and Phase 3D packaging keep these invariants:
 
 - There is no transmit path. The process never injects frames, generates live replay traffic, sends deauthentication or disassociation frames, probes networks, or cracks credentials.
 - Parsers consume captured bytes; they never synthesize frames for live analysis. Evidence writing copies already-captured bytes into a pcap container.
 - The offline scenario generator writes synthetic bytes into pcap files for tests. It never opens a radio, calls `pcap_open_live()`, touches nl80211, or emits frames on a channel.
 - Offline validation reads pcap/pcapng files from disk and merges them by timestamp for analysis. It never opens a live adapter, captures from the air, or uses radio state as a test input.
+- Release packaging builds from a tagged git source tarball with a normalized tar stream. No live capture, radio state, generated traffic, or mutable working tree is an input to a release artefact.
 - The application does not interpret or log data-payload contents such as credentials.
 - All externally supplied limits are validated before they affect detection, alerting, or evidence retention.
 - The alert JSON schema remains `"1.0"`. New information is expressed through existing fields.
@@ -216,6 +217,18 @@ Decision: **validation is offline-only, deterministic, and uses the same parser/
 
 Both subcommands are dispatched before signal handlers, sandbox setup, config discovery, and the live banner, just like `scenario`. They use a fresh `DetectorConfig{}` and `AlertPolicy{}` so validation measures the documented defaults unless the suite changes its baseline or salt. JSON results go to stdout; human summaries and failures go to stderr. A nonzero exit status means a benchmark budget or suite expectation failed.
 
+## Packaging and release decisions
+
+Decision: **source archives are reproducible, AUR metadata is excluded, and checksums are verified before publication.**
+
+`tools/release_artifacts.py build` creates the source archive with `git archive` over tracked files at a named commit. Every tar member is sorted and rewritten with fixed ownership, fixed mode-derived metadata, and a fixed mtime; the gzip header carries no filename or timestamp. `SOURCE_DATE_EPOCH` is resolved from an explicit CLI argument, then the environment, then the commit timestamp. CI and release automation pass the tracked `RELEASE_DATE_EPOCH` file explicitly so merge commits cannot change the pinned hash. The same inputs therefore produce byte-identical source archives.
+
+The binary archive is assembled from a compiled executable, documentation, license, and example rules file with the same tar/gzip normalization. It is deterministic for a given binary and epoch, but it is not reproducible across toolchains; its checksum is published for integrity, not as a cross-compiler identity.
+
+AUR-only files under `packaging/arch/` are excluded from the source archive. If they were included, the pinned source checksum in `PKGBUILD` would be self-referential. `PKGBUILD` downloads the tagged source archive and `SHA256SUMS.txt`, pins the source archive hash, and verifies in `prepare()` that the published checksum file agrees. `SHA256SUMS.txt` itself uses `SKIP` in `sha256sums` because it contains the toolchain-dependent binary hash.
+
+CMake install rules use `GNUInstallDirs`: the executable goes to `bin`, docs to `share/doc/notevilwifianymore`, the license to `share/licenses/notevilwifianymore`, and the example rules file to `share/notevilwifianymore`. `DESTDIR` staging is supported for `makepkg` and CI install checks.
+
 ## Non-goals and threat model
 
 The detector treats observed frames as untrusted input. Parsers reject truncated, malformed, or unknown fields instead of guessing; malformed frames are counted, not alerted on. Configuration and rules files are trusted operator input but are still validated so a typo cannot silently weaken detection.
@@ -225,8 +238,8 @@ Out of scope and intentionally absent:
 - any frame transmission, injection, active scanning, live replay generation, or deauthentication generation
 - credential cracking or payload/content decoding
 - external reputation services or network calls
-- dashboard and packaging
+- a dashboard
 
 ## Test coverage
 
-Phase 2A added focused tests for rule loading and validation, override application, YAML defaults, CLI/environment/YAML precedence, mode-specific validation, config discovery, privacy pseudonyms, trust scoring, evidence pcap writing, pipeline enrichment, and stderr console routing. Phase 2B adds SQLite round-trip and field-preservation checks, filter/count/prune coverage, read-only and schema-version rejection, bounded sink retention, history config/environment loading, and query CLI parsing. Phase 2C adds sandbox config/environment/CLI precedence, opt-in no-op behavior, and a forked child that verifies allowed file/netlink calls still work while `AF_INET` sockets and `execve` return `EPERM`. Phase 3B adds scenario name parsing, generation of all ten scenarios, byte-level determinism, generated baseline/manifest validation, benign zero-alert replay, mixed-scenario replay across all target rules, and scenario CLI parsing. Phase 3C adds benchmark CLI parsing, benign zero-alert and over-budget benchmarks, timestamp-merged multi-adapter replay with per-interface counts, all three golden validation cases, golden drift detection, and suite schema rejection. The pcap golden fixture was refreshed intentionally in Phase 2A to reflect pseudonymous client addresses, real trust scores, and empty evidence references; Phases 2B, 2C, 3B, and 3C do not change it.
+Phase 2A added focused tests for rule loading and validation, override application, YAML defaults, CLI/environment/YAML precedence, mode-specific validation, config discovery, privacy pseudonyms, trust scoring, evidence pcap writing, pipeline enrichment, and stderr console routing. Phase 2B adds SQLite round-trip and field-preservation checks, filter/count/prune coverage, read-only and schema-version rejection, bounded sink retention, history config/environment loading, and query CLI parsing. Phase 2C adds sandbox config/environment/CLI precedence, opt-in no-op behavior, and a forked child that verifies allowed file/netlink calls still work while `AF_INET` sockets and `execve` return `EPERM`. Phase 3B adds scenario name parsing, generation of all ten scenarios, byte-level determinism, generated baseline/manifest validation, benign zero-alert replay, mixed-scenario replay across all target rules, and scenario CLI parsing. Phase 3C adds benchmark CLI parsing, benign zero-alert and over-budget benchmarks, timestamp-merged multi-adapter replay with per-interface counts, all three golden validation cases, golden drift detection, and suite schema rejection. Phase 3D adds Python packaging tests for deterministic source/binary archives, normalized tar metadata, AUR metadata exclusion, checksum tampering, unsafe checksum filenames, expected-file enforcement, `SOURCE_DATE_EPOCH` precedence, invalid inputs, and `PKGBUILD`/`.SRCINFO` consistency. The pcap golden fixture was refreshed intentionally in Phase 2A to reflect pseudonymous client addresses, real trust scores, and empty evidence references; Phases 2B, 2C, 3B, 3C, and 3D do not change it.

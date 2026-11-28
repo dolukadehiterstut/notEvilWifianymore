@@ -1,0 +1,56 @@
+# Maintainer: notEvilWifianymore maintainers <https://github.com/dolukadehiterstut>
+pkgname=notevilwifianymore
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Strictly passive 802.11 wireless intrusion detection system'
+arch=('x86_64')
+url='https://github.com/dolukadehiterstut/notEvilWifianymore'
+license=('MIT')
+depends=(
+  'cli11'
+  'libnl'
+  'libpcap'
+  'libseccomp'
+  'nlohmann-json'
+  'spdlog'
+  'sqlite'
+  'yaml-cpp'
+)
+makedepends=('cmake' 'gcc' 'ninja' 'pkgconf')
+source=(
+  "${pkgname}-${pkgver}-source.tar.gz::${url}/releases/download/v${pkgver}/${pkgname}-${pkgver}-source.tar.gz"
+  "SHA256SUMS.txt::${url}/releases/download/v${pkgver}/SHA256SUMS.txt"
+)
+# The source archive is pinned to a byte-reproducible release artefact.
+# SHA256SUMS.txt is verified against that pinned hash in prepare(); it is not
+# pinned itself because it also describes the toolchain-dependent binary build.
+sha256sums=('5121d67173543e7b4de1613057e76a17945a78e388d7c60b0de1b0c676703fd1' 'SKIP')
+
+prepare() {
+  cd "$srcdir"
+
+  local source_archive="${pkgname}-${pkgver}-source.tar.gz"
+  local actual
+  actual="$(sha256sum "$source_archive" | cut -d' ' -f1)"
+  if ! grep -Fxq "${actual}  ${source_archive}" SHA256SUMS.txt; then
+    printf 'SHA256SUMS.txt does not contain the expected hash for %s\n' \
+      "$source_archive" >&2
+    return 1
+  fi
+}
+
+build() {
+  cmake -S "${pkgname}-${pkgver}" -B "$srcdir/build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DNEWA_BUILD_TESTS=OFF
+  cmake --build "$srcdir/build"
+}
+
+check() {
+  "$srcdir/build/notevilwifianymore" --version
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+}

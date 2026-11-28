@@ -9,6 +9,12 @@
 
 Security fixes are developed on `main` and included in the next patch release. The package version is defined in `CMakeLists.txt`; alert schema `1.0`, baseline schema `1.0`, SQLite history schema `1`, scenario manifest schema `1`, and validation suite manifest schema `1` are versioned separately.
 
+## Verifying a release
+
+Download the release archives and `SHA256SUMS.txt` from the same GitHub release, then run `sha256sum -c SHA256SUMS.txt` in that directory. The source archive is byte-reproducible from its tagged commit; the binary archive identifies the published GCC build and is toolchain-dependent.
+
+Arch users should also confirm that the `sha256sums` entry in `packaging/arch/PKGBUILD` matches the published source archive. The AUR recipe cross-checks `SHA256SUMS.txt` during `prepare()` and builds only from the release tarball. Report a mismatch before installing or opening a security issue.
+
 ## Reporting a vulnerability
 
 Please report suspected vulnerabilities privately through GitHub's

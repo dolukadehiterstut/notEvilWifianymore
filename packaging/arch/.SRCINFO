@@ -1,0 +1,25 @@
+pkgbase = notevilwifianymore
+	pkgdesc = Strictly passive 802.11 wireless intrusion detection system
+	pkgver = 0.1.0
+	pkgrel = 1
+	arch = x86_64
+	url = https://github.com/dolukadehiterstut/notEvilWifianymore
+	license = MIT
+	depends = cli11
+	depends = libnl
+	depends = libpcap
+	depends = libseccomp
+	depends = nlohmann-json
+	depends = spdlog
+	depends = sqlite
+	depends = yaml-cpp
+	makedepends = cmake
+	makedepends = gcc
+	makedepends = ninja
+	makedepends = pkgconf
+	source = notevilwifianymore-0.1.0-source.tar.gz::https://github.com/dolukadehiterstut/notEvilWifianymore/releases/download/v0.1.0/notevilwifianymore-0.1.0-source.tar.gz
+	source = SHA256SUMS.txt::https://github.com/dolukadehiterstut/notEvilWifianymore/releases/download/v0.1.0/SHA256SUMS.txt
+	sha256sums = 5121d67173543e7b4de1613057e76a17945a78e388d7c60b0de1b0c676703fd1
+	sha256sums = SKIP
+
+pkgname = notevilwifianymore

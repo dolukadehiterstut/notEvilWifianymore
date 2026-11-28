@@ -244,6 +244,37 @@ Review the diff before committing; never refresh a golden file merely to hide a 
 
 Each `failures` entry is a human-readable string describing a baseline load failure, capture replay failure, alert-count violation, per-rule violation, or golden mismatch. `passed` is true only when the suite has at least one case and `failed_cases` is zero. Case failures and the final summary are also written to stderr.
 
+## Release checksum manifest `SHA256SUMS.txt`
+
+Phase 3D publishes one checksum file per release. It is plain ASCII with one record per line, sorted by filename:
+
+```text
+<64 lowercase hex SHA-256>  <filename>
+```
+
+The separator is exactly two spaces. Filenames must be relative, must not contain backslashes or `..` path components, and must not contain control characters. Duplicate filenames, malformed lines, absolute paths, and an empty file are rejected by `tools/release_artifacts.py verify`. The manifest never lists itself.
+
+A normal release contains:
+
+- `notevilwifianymore-<version>-source.tar.gz`
+- `notevilwifianymore-<version>-linux-x86_64.tar.gz`
+
+The source hash is byte-reproducible from the tagged commit and `SOURCE_DATE_EPOCH`; release automation uses the value in the tracked `RELEASE_DATE_EPOCH` file. The binary hash identifies the published binary build and is toolchain-dependent.
+
+## Arch package metadata
+
+`packaging/arch/PKGBUILD` and `packaging/arch/.SRCINFO` describe the AUR source package. They declare:
+
+| Field | Meaning |
+|---|---|
+| `pkgname` / `pkgbase` | `notevilwifianymore` |
+| `pkgver` | Same MAJOR.MINOR.PATCH value as the CMake project version |
+| `pkgrel` | Packaging revision, reset to `1` for a new upstream version |
+| `source` | Tagged source tarball and `SHA256SUMS.txt` release URLs |
+| `sha256sums` | Pinned source-archive hash, then `SKIP` for `SHA256SUMS.txt` |
+
+`PKGBUILD prepare()` extracts the pinned source hash from `sha256sums` and requires the downloaded `SHA256SUMS.txt` to contain a matching record for the source tarball. `.SRCINFO` mirrors the expanded source URLs and checksum entries so the AUR web interface matches the recipe. AUR metadata is excluded from the source tarball to avoid a self-referential checksum.
+
 ## Golden fixture note
 
 `tests/fixtures/alerts.json` was regenerated for Phase 2A. The intentional changes are:

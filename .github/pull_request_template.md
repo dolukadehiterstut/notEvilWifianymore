@@ -21,8 +21,10 @@
 
 - [ ] `cmake --preset Release`
 - [ ] `cmake --build --preset Release --parallel`
-- [ ] `ctest --test-dir build/Release --output-on-failure` passes (94/94, or the expected-count change is explained)
+- [ ] `ctest --test-dir build/Release --output-on-failure` passes (95/95, or the expected-count change is explained)
 - [ ] New or changed behavior has unit-test coverage
+- [ ] Packaging tests pass and pinned AUR checksum was refreshed if source-tarball files changed
+- [ ] Installed layout and deterministic release artefacts were checked if build/packaging code changed
 - [ ] Offline validation smoke checks pass if detection, parsing, or validation code changed
 - [ ] Golden fixtures were not refreshed unless the behavior change was intentional and reviewed
 - [ ] README/docs and `CHANGELOG.md` were updated
