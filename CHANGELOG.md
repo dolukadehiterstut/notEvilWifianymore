@@ -17,6 +17,7 @@ Delivery automation and repository policy for the passive WIDS. No runtime behav
 ### Changed
 
 - README status, testing, operations, roadmap, and contributing sections now describe Phase 3A delivery while preserving the Phase 2C runtime feature set.
+- README now has layered paths for operators and engineers: a 60-second overview, adapter preflight checks, alert triage guidance, operator recipes, an expanded architecture/source map, FAQ, and glossary.
 - CI sanitizer jobs exclude only the in-child seccomp enforcement test because sanitizer runtimes use syscalls outside the fixed allowlist; the normal compiler/build matrix still runs it.
 - Expected runtime test count remains 78/78; no golden fixtures were changed.
 

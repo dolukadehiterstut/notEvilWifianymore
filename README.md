@@ -23,9 +23,13 @@
 
 ## Table of contents
 
+- [Choose your path](#choose-your-path)
 - [What this is (and is not)](#what-this-is-and-is-not)
+- [Start here: the 60-second version](#start-here-the-60-second-version)
 - [Status](#status)
 - [Quick start for standard users](#quick-start-for-standard-users)
+- [What to do when an alert fires](#what-to-do-when-an-alert-fires)
+- [Everyday operator recipes](#everyday-operator-recipes)
 - [Build from source](#build-from-source)
 - [Command-line reference](#command-line-reference)
 - [Configuration](#configuration)
@@ -41,6 +45,8 @@
 - [Operations / service example](#operations--service-example)
 - [Testing](#testing)
 - [Troubleshooting](#troubleshooting)
+- [FAQ](#faq)
+- [Glossary](#glossary)
 - [Roadmap](#roadmap)
 - [Naming conventions](#naming-conventions)
 - [License](#license)
@@ -69,14 +75,45 @@
 
 - Send **any** 802.11 frame. There is no TX path in the codebase.
 - Inject, replay, forge deauthentication frames, or run crackers.
-- Decode or store data-payload contents such as credentials.
+- Decode or store data-payload contents such as credentials. The optional evidence pcap contains raw captured bytes, but no payload parser or credential decoder exists.
 - Scan by probing; it does not transmit probe requests.
-- Provide a dashboard or packagers yet — those are later phases.
-- Decode or store data-payload contents. The optional evidence pcap contains raw captured bytes, but no payload parser or credential decoder exists.
+- Provide a dashboard or packaging yet — those are later phases.
 
 ### Why "listen-only" matters
 
 An evil-twin or deauth detector must observe frames; it does not need to transmit. Keeping the tool receive-only reduces both legal risk and the chance that the sensor itself becomes the thing an incident responder has to explain. Channel hopping changes the **local receive frequency** via `nl80211`; it does not put frames on the air.
+
+---
+
+## Choose your path
+
+This README is deliberately layered so you only read what you need.
+
+- **Just want to use it?** Read [Start here: the 60-second version](#start-here-the-60-second-version), [Quick start for standard users](#quick-start-for-standard-users), [Detection rules](#detection-rules), [What to do when an alert fires](#what-to-do-when-an-alert-fires), and [Troubleshooting](#troubleshooting). You do not need to know C++.
+- **Want to understand or extend it?** Read [Architecture for geeks](#architecture-for-geeks), [Parser coverage](#parser-coverage), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/SCHEMA.md`](docs/SCHEMA.md), and [CONTRIBUTING.md](CONTRIBUTING.md).
+- **Evaluating it for deployment?** Read [Status](#status), [Privacy and data handling](#privacy-and-data-handling), [Sandbox](#sandbox), [Operations / service example](#operations--service-example), and [SECURITY.md](SECURITY.md).
+
+Every path has the same non-negotiable rule: the process listens only. It never sends a frame.
+
+---
+
+## Start here: the 60-second version
+
+Think of `notEvilWifianymore` as a security camera for Wi-Fi you own or are authorised to observe. You point a monitor-mode adapter at the air, teach the tool what your access points normally look like, and then leave it listening. When observed frames contradict that learned picture, it writes an alert. It does not challenge, block, deauthenticate, probe, or repair anything.
+
+```text
+passive frames -> parse -> learn baseline -> compare -> 13 rules -> filter/explain -> console / JSONL / SQLite
+```
+
+| Plain-language question | What the tool does |
+|---|---|
+| "Is someone pretending to be my Wi-Fi?" | Compares BSSID, SSID, channel, security settings, and IE fingerprints against your baseline (`ET-001`..`ET-004`, `ET-007`). |
+| "Is one radio claiming many identities?" | Tracks sequence numbers, repeated probe answers, and beacon floods (`ET-005`, `ET-006`, `ET-008`). |
+| "Is someone disrupting clients?" | Watches deauthentication/disassociation rates, broadcast frames, reason codes, and deauth-then-rogue-AP patterns (`DA-001`..`DA-005`). |
+| "How do I judge an alert?" | Each alert carries severity, confidence, an explainable `trust_score`, a reason string, and a recommended passive action. |
+| "What does it do back?" | Nothing on the air. Alerts go only to the console, JSON Lines, and optional local files/database. |
+
+There is no cloud service, account, external reputation lookup, or outbound network call. After dependencies are installed, the sensor works offline. It is a detector, not a Wi-Fi password cracker and not a blocker.
 
 ---
 
@@ -115,6 +152,27 @@ The alert JSON schema remains `1.0`; Phase 2A filled existing `trust_score` and 
 ## Quick start for standard users
 
 These commands assume a Linux machine with a Wi-Fi adapter that supports monitor mode and a normal `sudo` prompt. Use a dedicated adapter if possible; the sensor will hop channels and will not be suitable for ordinary connectivity while running.
+
+### Before you begin
+
+You need:
+
+- Linux with `libpcap`, `libnl`, SQLite, and seccomp development packages available at build time.
+- A Wi-Fi adapter whose driver supports **monitor mode**; USB adapters with a suitable chipset are usually easiest.
+- Enough privilege to open a raw capture socket and change the interface's receive channel, or equivalent capabilities granted by a service manager.
+- A writable path for the learned baseline, plus optional protected directories for JSONL logs, evidence pcaps, and SQLite history.
+- Authorisation to observe the networks in range.
+
+Check what the kernel sees before changing anything:
+
+```bash
+iw dev
+iw list
+```
+
+`iw list` only reads adapter capabilities; it does not scan or transmit. Look for `monitor` in supported interface modes. If you plan to hop channels, also confirm your regulatory domain allows the bands you intend to observe.
+
+The first run is: **monitor mode → learn → monitor → review alerts → tune**. Steps 1–6 below follow that order.
 
 ### 1. Put your adapter into monitor mode
 
@@ -843,6 +901,108 @@ See [`config/rules.example.yaml`](config/rules.example.yaml) for a complete, val
 
 ---
 
+## What to do when an alert fires
+
+An alert is a prompt to investigate, not proof of an attack. The sensor cannot see who is holding a device, cannot transmit to challenge it, and cannot know every legitimate change in your environment. Use this loop:
+
+1. **Read the fields.** `rule` tells you the pattern; `severity` is operator priority; `confidence` is the heuristic's own strength; `explanation` gives observed values; `recommended_action` suggests a passive next step.
+2. **Judge the trust score.** `trust_score` is how closely the observed AP matches your learned baseline, from 0 to 100. A low score with high confidence deserves attention. A high score does not prove safety, and a low score alone is not proof of malice.
+3. **Compare with the baseline.** Use `baseline-diff` after planned AP changes so you do not chase expected firmware or channel changes.
+4. **Correlate.** Look for the same BSSID, SSID, or client pseudonym in other alerts and in your own AP logs. `query` filters are designed for this.
+5. **Preserve the record.** Keep the JSONL file and, if enabled, the restricted evidence directory. Query results can be exported to JSONL without touching the radio.
+6. **Stay passive.** Do not transmit, deauthenticate, probe, or try to "test" the suspected device with this tool. Physically locate it, check devices you own, and report through the appropriate owner, venue, or provider channel.
+
+| Alert family | What it usually means | Safe next step |
+|---|---|---|
+| `ET-001`, `ET-002`, `ET-004`, `ET-007` | A device claims your SSID with an unexpected BSSID, security mode, fingerprint, or signal strength | Compare with your baseline, physically locate the transmitter, check your own AP configuration |
+| `ET-003`, `ET-005` | Known BSSID on a new channel, or inconsistent sequence numbers | Consider mesh/load balancing and recent channel-plan changes; re-learn if legitimate |
+| `ET-006`, `ET-008` | Many SSIDs answered by one BSSID, or a beacon flood | Look for hotspot/mesh behaviour or test equipment before treating it as hostile |
+| `DA-001`..`DA-005` | Deauthentication/disassociation abuse, including deauth followed by a new AP on your SSID | Preserve timestamps and the claimed BSSID; check logs on APs you own; increase monitoring coverage if possible |
+
+For a confirmed unauthorised device, the useful actions are operational and physical: document it, reduce exposure according to your own policy, update credentials or configuration on infrastructure you own, and involve the appropriate network owner. This project deliberately has no "respond" mode.
+
+---
+
+## Everyday operator recipes
+
+These are short, copyable patterns for tasks that come up after the first run. Each one is offline or passive unless explicitly noted.
+
+### Validate before touching the radio
+
+```bash
+./build/Release/notevilwifianymore monitor -i wlan0 -c config.yaml --dry-run
+```
+
+`--dry-run` reports the selected config source, interfaces, baseline, history, and sandbox state, then exits. It opens no capture handle.
+
+### Analyse a capture without hardware
+
+```bash
+./build/Release/notevilwifianymore replay \
+  -r /tmp/capture.pcap \
+  --baseline /etc/notevilwifianymore/baseline.json \
+  --json-log > /tmp/replay-alerts.jsonl
+```
+
+`replay` supports radiotap and raw 802.11 captures and is the safest way to test a rule change or reproduce a report.
+
+### Re-learn after a planned change
+
+```bash
+./build/Release/notevilwifianymore baseline-diff \
+  --left /etc/notevilwifianymore/baseline.json \
+  --right /etc/notevilwifianymore/baseline.new.json
+
+sudo mv /etc/notevilwifianymore/baseline.new.json \
+        /etc/notevilwifianymore/baseline.json
+```
+
+Review the diff first. Re-learning after an AP replacement, firmware upgrade, or channel-plan change prevents expected changes from looking like spoofing.
+
+### Reduce noise without turning detection off
+
+Prefer tighter thresholds and longer dedup windows over disabling rules:
+
+```yaml
+detectors:
+  beacon_flood_bssids: 80
+  karma_ssid_threshold: 10
+
+alerts:
+  dedup_window_ms: 10000
+  rule_cooldown_ms: 5000
+```
+
+Then validate with `--dry-run` and a `replay` of representative traffic. See [rule overrides](#rule-overrides) for per-rule controls.
+
+### Keep stdout machine-readable
+
+```bash
+./build/Release/notevilwifianymore monitor -i wlan0 --json-log \
+  > /var/log/notevilwifianymore/alerts.jsonl \
+  2> /var/log/notevilwifianymore/monitor.log
+```
+
+JSON Lines go to stdout; banners, human output, and logs go to stderr. A file destination can also be set with `json_log:` or `NEWA_JSON_LOG`.
+
+### Back up state
+
+```bash
+sudo cp /etc/notevilwifianymore/baseline.json \
+        /etc/notevilwifianymore/baseline.json.bak
+
+sudo cp /var/lib/notevilwifianymore/history.sqlite \
+        /var/lib/notevilwifianymore/history.sqlite.bak
+```
+
+Stop the monitor before copying SQLite files so the `-wal`/`-shm` companions are settled. Alert history contains pseudonymous identifiers by default and should be stored with restricted permissions.
+
+### Verify a release or CI change
+
+The exact build, test, sanitizer, coverage, and release commands live in [`docs/RELEASING.md`](docs/RELEASING.md). Workflow changes should also be checked with `actionlint`.
+
+---
+
 ## Architecture for geeks
 
 ### Data flow
@@ -913,6 +1073,102 @@ Each detector declares its `IDetector` interface in a small header and implement
 ### Alert identity
 
 `make_alert_id()` hashes rule, BSSID, SSID, a truncated timestamp, and a per-key nonce with FNV-1a, then prefixes the 16-hex-digit result with `newa-`. IDs are stable enough for correlation but unique across dedup windows.
+
+### One-sentence model
+
+Everything is a stream of observed bytes: capture threads read frames, parsers turn bytes into structured facts, the baseline says what "normal" looks like, thirteen rules compare facts with the baseline, and the alert layer decides what deserves a human's attention. The only bytes the process writes are logs, baselines, alert records, optional evidence copies of already-captured frames, and local SQLite rows.
+
+### Source map
+
+| Path | Responsibility |
+|---|---|
+| `src/core/` | Logging, shared types, privilege drop, libseccomp setup |
+| `src/parse/` | Radiotap, 802.11 header/body, information elements, frame assembly |
+| `src/capture/` | libpcap readers and `nl80211` channel hopping |
+| `src/baseline/` | Learned AP model, JSON persistence, indexed view, TSF clock estimation |
+| `src/detect/` | One file per ET/DA rule plus registration and shared context |
+| `src/alert/` | Alert IDs, rule overrides, dedup/cooldown/rate limiting, evidence ring |
+| `src/trust/` | Explainable passive trust scoring |
+| `src/db/` | SQLite history writes and read-only query/export |
+| `src/output/` | Human console rendering and JSON Lines |
+| `src/app/` | CLI parsing, configuration precedence, pipeline orchestration |
+| `tests/` | GoogleTest suite, golden fixtures, and the sample pcap |
+| `docs/` | Architecture, schema, and release/CI procedures |
+
+### Lifecycle of one captured frame
+
+1. A pcap reader thread receives a frame from a monitor-mode interface and copies it into a fixed-size slot in a bounded single-producer/single-consumer ring.
+2. The hopper thread may change the interface's **receive** frequency; it never writes a frame.
+3. The analysis thread pops the slot and calls `parse_frame()`. Radiotap supplies channel/RSSI/flags, then the 802.11 header and management body are decoded, and information elements are parsed into a structured `Frame`.
+4. If evidence is enabled, the original bytes are copied into a bounded per-interface ring before parsing. No payload interpretation happens.
+5. `make_frame_event()` replaces client MACs with salted pseudonyms. BSSIDs and group addresses remain readable because detectors and operators need them.
+6. The baseline view answers questions such as "is this BSSID known?", "is this SSID ours?", and "was this BSSID ever heard on this frequency?".
+7. `TrustScorer` observes beacon/probe-response properties for later explanation; it does not emit alerts itself.
+8. All thirteen detectors receive the frame and may produce candidate alerts through `DetectorContext`.
+9. `AlertManager` applies rule enable/disable and overrides, severity floor, deduplication, per-rule cooldown, and the global rate limit.
+10. Surviving alerts are enriched with the trust breakdown and an optional evidence filename, then handed to console, JSON Lines, and optional SQLite sinks.
+
+### Determinism and offline replay
+
+`replay` uses the same parsing and detection pipeline as live monitoring but reads a pcap/pcapng file instead of a radio. It accepts link types `127` (radiotap) and `105` (raw 802.11), skips frames larger than 4096 bytes, and does not require `-i`. This is why the golden fixtures can assert exact parser output and exact alert output for `tests/fixtures/sample.pcap`.
+
+Determinism is bounded: timestamps in alerts come from the capture metadata or replay clock, IDs include a timestamp-derived component, and detector state depends on frame order. Replaying the same capture with the same baseline and configuration is therefore reproducible; live runs depend on which frames your adapter happens to hear.
+
+### Alert policy in detail
+
+| Stage | Effect | Why it exists |
+|---|---|---|
+| Rule overrides | Disable, re-severity, re-weight, or retune supported rules | Adapt to a real environment without editing C++ |
+| Minimum severity | Drops alerts below the configured floor | Keeps low-value noise out of operator channels |
+| Dedup | Suppresses identical `rule + BSSID + SSID + src + dst` within a window | Beacons repeat constantly by design |
+| Per-rule cooldown | Limits repeated alerts from one rule | Prevents one persistent condition from flooding output |
+| Global rate limit | Caps emitted alerts per rolling minute | Protects disks, downstream parsers, and humans |
+| Enrichment | Appends trust factors and optional evidence reference | Explains why the alert fired and what to inspect |
+| Sinks | Console, JSONL, and optional SQLite receive the same `Alert` | Keeps human and machine views consistent |
+
+Counters for generated, emitted, deduplicated, cooled-down, rate-limited, severity-filtered, and overridden alerts are reported after `replay`.
+
+### Schemas and storage
+
+| Artifact | Version | Contents |
+|---|---:|---|
+| Alert JSON line | `1.0` | Versioned alert fields, including `trust_score` and `evidence_ref` |
+| Baseline JSON | `1.0` | Learned APs, frequencies, security, fingerprints, RSSI range, TSF clock data |
+| SQLite history | `1` | Only the already-defined alert fields, with metadata recording both schema versions |
+| Evidence pcap | classic pcap | Original captured bytes, written only when explicitly enabled |
+
+See [`docs/SCHEMA.md`](docs/SCHEMA.md) for exact field layouts and invariants.
+
+### Failure behavior
+
+- Invalid YAML, rule overrides, or CLI combinations are rejected before detection starts; `SIGHUP` reload keeps the last good state on failure.
+- Truncated, malformed, or unknown frame fields are counted and skipped rather than guessed. Bad-FCS frames are dropped.
+- A missing baseline is a warning, not a crash; rules that need learned data simply produce no alerts until a baseline exists.
+- A history database with an unsupported schema is an error; `query` opens it read-only and cannot mutate it.
+- An explicitly requested sandbox that cannot install fails closed; the run does not continue unsandboxed.
+- Evidence, history, and rate limits are hard-bounded so a hostile or busy radio environment cannot exhaust memory or disk without operator limits.
+
+### Threat model and honest limits
+
+Observed frames are untrusted input. The parsers are defensive, limits are validated, and no frame is synthesized. The remaining limits are physical and analytical:
+
+- A single adapter can only hear one receive frequency at a time, so hopping can miss short bursts on other channels.
+- Hidden SSIDs, shielded rooms, far-away transmitters, and driver limitations can leave blind spots.
+- RSSI depends on antenna, driver, and environment; it is a clue, not a location fix.
+- Trust scoring and confidence are heuristics. They explain evidence; they do not establish identity or intent.
+- A passive sensor cannot verify a device by talking to it. Correlate with your own AP logs and physical observation.
+
+### Extension points
+
+- **New detector:** implement `IDetector` in a new `src/detect/*.cpp`, register it in `detector_registry.cpp`, add rule metadata/overrides, write focused tests, and update the README rule table.
+- **New parsed field:** extend the relevant parser in `src/parse/`, include it in the fingerprint or frame event only if it is observable and privacy-safe, and extend parser tests.
+- **New output:** implement the output/sink interface, preserve JSONL stdout cleanliness, and test both human and machine routing.
+- **New config key:** add it to YAML loading, environment overrides, CLI precedence, mode validation, documentation, and reload behavior explicitly.
+- **Delivery change:** update the workflow, `docs/RELEASING.md`, and `CHANGELOG.md`; keep the passive-only CI smoke checks intact.
+
+### Build and delivery map
+
+CMake presets define `Debug`, `Release`, `ASan`, `UBSan`, `TSan`, and `Coverage`. Every target is compiled with `-Wall -Wextra -Wpedantic -Wconversion -Werror`. CI runs compiler/build-type matrices, sanitizers, coverage, and sandboxed CLI smoke checks; tagged releases are built from the same presets with archives and checksums. The full procedure is in [`docs/RELEASING.md`](docs/RELEASING.md).
 
 ---
 
@@ -1073,6 +1329,73 @@ iw dev wlan0 info
 ip link show wlan0
 capsh --print | grep -E 'cap_net_(raw|admin)'
 ```
+
+---
+
+## FAQ
+
+**Does the tool transmit anything?** No. There is no TX path. It does not inject, replay, probe, deauthenticate, or generate any 802.11 frame.
+
+**Is channel hopping active scanning?** No. It changes the adapter's local receive frequency through `nl80211`. Active scanning means transmitting probe requests; this tool does not.
+
+**Can it crack Wi-Fi passwords or read payloads?** No. It never handles credentials and has no data-payload parser. The optional evidence pcap contains raw captured bytes, but nothing decodes their contents.
+
+**Do I need root?** Live capture and channel control need root or equivalent Linux capabilities. The process can drop privileges after opening handles, and the optional seccomp sandbox can then lock it down. `replay`, `baseline-diff`, and `query` do not need radio privileges.
+
+**Does it work on Windows or macOS?** No. It is Linux-focused because it depends on libpcap, `nl80211`, and libseccomp.
+
+**Do I need an internet connection?** Not after dependencies are installed. There is no cloud service, account, telemetry, or external reputation lookup.
+
+**Why do I see no alerts?** Check that the adapter is in monitor mode, you are listening on the right band/channel, the baseline contains your own SSIDs, and thresholds are not too high. Run `--dry-run`, then replay a saved capture to separate radio problems from detection problems.
+
+**Why are client addresses shown as `client-xxxxxxxxxxxxxxxx`?** That is a salted pseudonym protecting client hardware identifiers by default. BSSIDs remain readable because they identify infrastructure. Use `--raw-macs` only in a controlled investigation.
+
+**What is in an evidence pcap?** Original captured frames from a bounded ring, referenced by an alert. Because those bytes may include data frames, keep the directory restricted. Evidence is off by default.
+
+**Does `SIGHUP` reload everything?** No. It reloads validated detector, alert, privacy, rule, and evidence settings. Interfaces, capture handles, hopper settings, JSONL destination, SQLite history, privilege drop, and seccomp state require a restart.
+
+**What if the sandbox blocks something?** If you enabled the sandbox, installation is fail-closed and denied calls return `EPERM`. Investigate with `strace -f`, report the syscall, and do not widen the fixed profile locally without review. See [Sandbox](#sandbox).
+
+**Can I query history while monitoring?** Yes. `query` opens the database read-only and never starts capture. It writes JSONL to stdout only with `--json`; logs stay on stderr.
+
+**Does replay support pcapng?** Yes. `replay` supports classic pcap and pcapng files with radiotap or raw 802.11 link types.
+
+**Can I monitor multiple adapters?** Yes. Repeat `-i`, or list several `interfaces:` in YAML. Each interface gets its own capture ring and optional evidence ring.
+
+**Is there a dashboard or SIEM connector?** Not yet. Current outputs are console, JSON Lines, and local SQLite. Future work is file-first and remains passive.
+
+**Where do I report a bug or a vulnerability?** Use the issue forms for bugs and questions. Report vulnerabilities privately through [SECURITY.md](SECURITY.md), never in a public issue.
+
+---
+
+## Glossary
+
+| Term | Plain meaning in this project |
+|---|---|
+| WIDS | Wireless intrusion detection system: it observes and alerts, rather than blocking. |
+| AP | Access point — the device that normally advertises your Wi-Fi network. |
+| SSID | The human-readable network name, such as `Home`. |
+| BSSID | The AP's hardware-style address, usually its MAC address; used to tell APs apart. |
+| Beacon | A management frame an AP periodically sends to announce its network. |
+| Probe request | A client's request to find APs. The sensor only listens for these; it never sends them. |
+| Probe response | An AP's answer to a probe request, often revealing SSID and security details. |
+| Deauthentication / disassociation | Management frames that tear down a client session; abuse is tracked by `DA-001`..`DA-005`. |
+| Monitor mode | A Wi-Fi adapter mode that receives frames without joining a network. |
+| Radiotap | Metadata attached to captured frames, such as frequency and received signal strength. |
+| RSSI | Received signal strength in dBm; a relative clue, not a precise distance. |
+| Channel / frequency | The slice of spectrum being observed, for example channel 6 / 2437 MHz. |
+| Information element (IE) | A structured field in a management frame describing capabilities such as security or supported rates. |
+| Fingerprint | A compact summary of IE/rate/capability fields used to notice changes in an AP. |
+| TSF | Timing synchronisation information in beacons; its slope helps detect clock mismatches. |
+| pcap / pcapng | Standard capture-file formats that `replay` can read and evidence can write. |
+| JSONL | JSON Lines: one complete JSON object per line, suitable for logs and pipelines. |
+| SQLite history | An optional local database of emitted alerts; it stores no payloads or credentials. |
+| Seccomp | A Linux syscall filter used here as an opt-in, fixed allowlist after privileged setup. |
+| Severity | Operator priority of an alert: `INFO`, `LOW`, `MEDIUM`, `HIGH`, or `CRITICAL`. |
+| Confidence | The heuristic's stated strength for a rule match, from `0.0` to `1.0`. |
+| Trust score | A 0..100 explanation of how closely an AP matches the learned baseline; not a verdict. |
+| Dedup / cooldown | Controls that suppress repeated alerts from the same situation or rule. |
+| `SIGHUP` | A signal that asks `monitor` to reload validated configuration without restarting. |
 
 ---
 
