@@ -1,0 +1,84 @@
+# Contributing
+
+Thanks for helping improve `notEvilWifianymore`. This is a defensive, receive-only WIDS, so contribution scope is intentionally narrower than a general wireless project.
+
+## Ground rules
+
+- **Passive only:** no TX path, injection, replay generation, deauthentication generation, active probing, credential cracking, or data-payload parsing.
+- **Privacy by default:** client MACs stay salted pseudonyms unless a user explicitly opts into raw identifiers.
+- **Schema discipline:** preserve alert schema `1.0`, baseline schema `1.0`, and history schema `1` unless a version bump is part of the proposed change.
+- **No placeholders:** production code must be complete, tested, and documented. Avoid TODOs, stubs, and speculative APIs.
+- **Responsible disclosure:** report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+
+## Getting started
+
+Install the dependencies listed in the README, then build and test before changing code:
+
+```bash
+git clone https://github.com/dolukadehiterstut/notEvilWifianymore.git
+cd notEvilWifianymore
+cmake --preset Release
+cmake --build --preset Release --parallel
+ctest --test-dir build/Release --output-on-failure
+```
+
+The expected Release result is **78/78 tests passed**. If you intentionally change the test count or a golden file, explain it in the pull request and `CHANGELOG.md`.
+
+## Development workflow
+
+1. Open or find an issue using the appropriate template.
+2. Create a focused branch from `main`, such as `fix/ie-bounds-check` or `feat/passive-rule-et009`.
+3. Make small commits with imperative subjects, for example `fix: reject oversized radiotap length`.
+4. Add or update tests in `tests/` for every behavior change.
+5. Update `README.md`, the relevant file under `docs/`, and `CHANGELOG.md`.
+6. Push the branch to your fork and open a pull request using the template checklist.
+
+## Required checks
+
+Run these locally before requesting review:
+
+| Check | Command |
+|---|---|
+| Strict Release build | `cmake --preset Release && cmake --build --preset Release --parallel` |
+| Full test suite | `ctest --test-dir build/Release --output-on-failure` |
+| Address/undefined sanitizers | `cmake --preset ASan && cmake --build --preset ASan --parallel && ctest --test-dir build/ASan --output-on-failure` |
+| Thread sanitizer | `cmake --preset TSan && cmake --build --preset TSan --parallel && ctest --test-dir build/TSan --output-on-failure -E 'SandboxTest\.EnforcesPolicyInChild'` |
+| Coverage | `cmake --preset Coverage && cmake --build --preset Coverage --parallel && ctest --test-dir build/Coverage --output-on-failure` |
+| Workflow syntax | `actionlint` if `.github/workflows/` changed |
+
+The full CI workflow runs a GCC/Clang Debug/Release matrix, sanitizer jobs, a coverage job, and sandboxed CLI smoke checks. See [docs/RELEASING.md](docs/RELEASING.md) for details.
+
+## Adding or changing a detector
+
+- Keep parsing and detection separate: `src/parse/` interprets frames, `src/detect/` decides whether to alert.
+- Register new rules in `src/detect/detector_registry.cpp` and document them in README's detection-rules table.
+- Add the rule ID to validation and override handling if thresholds are user-tunable.
+- Add a focused GoogleTest case plus a fixture scenario when the rule depends on packet timing or sequence state.
+- Preserve the `newa-` alert ID prefix and include concrete observed values in `explanation`.
+- Never synthesize or transmit frames to demonstrate a rule; use offline or generated fixtures only.
+
+## Golden fixtures
+
+`tests/fixtures/frames.json` and `tests/fixtures/alerts.json` are exact-output regression fixtures for `tests/fixtures/sample.pcap`.
+
+- Do not regenerate them to hide a failing test.
+- If a detection or parser change is intentionally reflected in the golden output, refresh only the affected fixture:
+
+  ```bash
+  NEWA_UPDATE_GOLDEN=1 ./build/Release/newa_tests \
+    --gtest_filter='PcapFixtureTest.ReplayMatchesGoldenAlerts'
+  ```
+
+- Review the diff line by line and explain it in the pull request.
+
+## Style and review expectations
+
+- C++17 with `-Wall -Wextra -Wpedantic -Wconversion -Werror`; do not suppress warnings without a precise reason.
+- Prefer small headers and `.cpp` files with clear ownership of state.
+- Bound all memory and retention paths; reject invalid configuration instead of guessing.
+- Keep secrets, raw captures, and personally identifying sample data out of commits.
+- Reference the issue being addressed and call out any behavior change that operators need to know about.
+
+## Code of conduct
+
+Participation is governed by [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). By contributing, you agree to uphold it.

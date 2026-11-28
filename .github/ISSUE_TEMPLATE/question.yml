@@ -1,0 +1,56 @@
+name: Question or configuration help
+description: Ask about building, configuring, or operating the passive WIDS
+title: "[Question]: "
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check the [README](https://github.com/dolukadehiterstut/notEvilWifianymore/blob/main/README.md)
+        and [contributor guide](https://github.com/dolukadehiterstut/notEvilWifianymore/blob/main/CONTRIBUTING.md) first.
+        For vulnerabilities, use the private
+        [security advisory form](https://github.com/dolukadehiterstut/notEvilWifianymore/security/advisories/new).
+
+  - type: dropdown
+    id: topic
+    attributes:
+      label: Topic
+      options:
+        - build/install
+        - configuration
+        - detection tuning
+        - baselines
+        - history/query
+        - sandbox/privileges
+        - CI/release
+        - other
+    validations:
+      required: true
+
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+    validations:
+      required: true
+
+  - type: textarea
+    id: tried
+    attributes:
+      label: What have you tried?
+      description: Include redacted commands, configuration, and output.
+      render: shell
+
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: "0.1.0 (commit abc1234)"
+
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy checklist
+      options:
+        - label: I removed secrets and raw client identifiers from the pasted material.
+          required: true

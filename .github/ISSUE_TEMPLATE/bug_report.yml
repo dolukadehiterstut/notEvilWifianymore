@@ -1,0 +1,95 @@
+name: Bug report
+description: Report reproducible incorrect behavior in the passive WIDS
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve a receive-only tool. Please remove secrets,
+        raw client identifiers, and unnecessary capture data from anything you paste.
+
+        Do **not** report security vulnerabilities here. Use the private
+        [security advisory form](https://github.com/dolukadehiterstut/notEvilWifianymore/security/advisories/new) instead.
+
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: Output of `--version`, or the commit SHA you tested.
+      placeholder: "0.1.0 (commit abc1234)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: CLI mode or area
+      options:
+        - learn
+        - monitor
+        - replay
+        - baseline-diff
+        - query
+        - build/CI
+        - documentation
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the observed behavior precisely.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Include the exact command line and relevant fixture or capture details.
+      value: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+
+  - type: textarea
+    id: config
+    attributes:
+      label: Redacted configuration
+      description: Paste YAML with client salts, hostnames, and private paths removed.
+      render: yaml
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Include stderr logs and, for JSONL bugs, a few sanitized records.
+      render: shell
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, kernel, compiler, library versions, Wi-Fi chipset, privileges, and sandbox state.
+      placeholder: "Ubuntu 24.04, kernel 6.8, GCC 13, libpcap 1.10, monitor mode, NEWA_SANDBOX=1"
+
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope and privacy checklist
+      options:
+        - label: This report does not request TX, injection, replay generation, deauthentication generation, credential cracking, or payload parsing.
+          required: true
+        - label: I removed secrets and raw client identifiers from logs and configuration.
+          required: true

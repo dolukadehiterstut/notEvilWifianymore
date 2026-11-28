@@ -1,0 +1,74 @@
+name: Feature request
+description: Suggest a passive-only improvement or new defensive capability
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This project is deliberately receive-only. Proposals that require
+        transmitting frames, active probing, credential recovery, or payload
+        parsing are out of scope and will be closed.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - detection rule
+        - parser
+        - configuration/CLI
+        - history/query
+        - sandbox/privileges
+        - CI/release
+        - documentation
+        - other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What passive defensive need is not met today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: Describe the smallest change that would solve the problem.
+    validations:
+      required: true
+
+  - type: textarea
+    id: passive-impact
+    attributes:
+      label: Passive-only impact
+      description: Explain why this needs no TX, injection, active scan, cracking, or payload parsing.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Include existing rules, config options, or offline workflows you tried.
+
+  - type: textarea
+    id: testing
+    attributes:
+      label: Testing plan
+      description: Which unit tests, fixtures, docs, or CI checks should change?
+      placeholder: "Add a GoogleTest case, extend the golden replay, update README and CHANGELOG."
+
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope checklist
+      options:
+        - label: The proposal keeps the tool strictly passive and receive-only.
+          required: true
+        - label: I understand that new behavior needs tests and documentation updates.
+          required: true

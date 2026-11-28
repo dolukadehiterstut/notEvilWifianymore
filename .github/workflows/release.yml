@@ -1,0 +1,155 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to release (for example v0.1.0)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+
+jobs:
+  release:
+    name: Build and publish release
+    runs-on: ubuntu-24.04
+    env:
+      CC: gcc
+      CXX: g++
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - name: Check out tagged source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          fetch-depth: 0
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config \
+            libpcap-dev libnl-3-dev libnl-genl-3-dev libyaml-cpp-dev \
+            nlohmann-json3-dev libsqlite3-dev libseccomp-dev \
+            libgtest-dev libspdlog-dev
+
+      - name: Verify tag matches project version
+        shell: bash
+        run: |
+          set -euo pipefail
+          project_version="$(sed -n 's/^[[:space:]]*VERSION \([0-9][0-9.]*\).*$/\1/p' CMakeLists.txt | head -n 1)"
+          release_version="${RELEASE_TAG#v}"
+          printf 'CMake project version: %s\n' "$project_version"
+          printf 'Release tag version:   %s\n' "$release_version"
+          test -n "$project_version"
+          test "$project_version" = "$release_version"
+
+      - name: Configure and build
+        run: |
+          cmake --preset Release
+          cmake --build --preset Release --parallel
+
+      - name: Run full test suite
+        run: ctest --test-dir build/Release --output-on-failure
+
+      - name: Run sandboxed replay smoke check
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="build/Release/notevilwifianymore"
+          "$binary" --version
+          "$binary" replay \
+            -r tests/fixtures/sample.pcap \
+            --baseline tests/fixtures/baseline.json \
+            --sandbox \
+            --json-log > "${RUNNER_TEMP}/release-replay.jsonl" 2> "${RUNNER_TEMP}/release-replay.log"
+          test -s "${RUNNER_TEMP}/release-replay.jsonl"
+          grep -q '"schema_version":"1.0"' "${RUNNER_TEMP}/release-replay.jsonl"
+
+      - name: Build release archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          release_version="${RELEASE_TAG#v}"
+          stage_dir="${RUNNER_TEMP}/notevilwifianymore-${release_version}"
+          mkdir -p "$stage_dir"
+          install -m 0755 build/Release/notevilwifianymore "$stage_dir/"
+          cp README.md CHANGELOG.md LICENSE "$stage_dir/"
+          cp -R config "$stage_dir/"
+
+          tar -czf "${RUNNER_TEMP}/notevilwifianymore-${release_version}-linux-x86_64.tar.gz" \
+            -C "$RUNNER_TEMP" "notevilwifianymore-${release_version}"
+          git archive \
+            --format=tar.gz \
+            --prefix="notevilwifianymore-${release_version}/" \
+            -o "${RUNNER_TEMP}/notevilwifianymore-${release_version}-source.tar.gz" \
+            HEAD
+
+          cd "$RUNNER_TEMP"
+          sha256sum notevilwifianymore-*.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Write release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          release_version="${RELEASE_TAG#v}"
+          notes="${RUNNER_TEMP}/RELEASE_NOTES.md"
+          {
+            printf '# notEvilWifianymore %s\n\n' "$release_version"
+            printf '%s\n\n' 'A strictly passive 802.11 wireless intrusion detection system.'
+            printf '%s\n\n' 'No TX, injection, replay generation, deauthentication generation, credential cracking, or payload parsing.'
+            printf '%s\n\n' '## Artifacts'
+            printf '%s\n' "- \`notevilwifianymore-${release_version}-source.tar.gz\` - complete source tree."
+            printf '%s\n' "- \`notevilwifianymore-${release_version}-linux-x86_64.tar.gz\` - Release binary, docs, license, and example config."
+            printf '%s\n\n' '- `SHA256SUMS.txt` - checksums for both archives.'
+            printf '%s\n\n' '## Verification'
+            printf '%s\n' '- Built with GCC and the project strict-warning flags.'
+            printf '%s\n' '- Full GoogleTest suite passed.'
+            printf '%s\n' '- Sandboxed offline replay smoke check passed.'
+            printf '\n%s\n' 'See `CHANGELOG.md` for the detailed phase history.'
+          } > "$notes"
+          cat "$notes"
+
+      - name: Upload release assets to workflow run
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: |
+            ${{ runner.temp }}/notevilwifianymore-*.tar.gz
+            ${{ runner.temp }}/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        shell: bash
+        run: |
+          set -euo pipefail
+          release_version="${RELEASE_TAG#v}"
+          assets=(
+            "${RUNNER_TEMP}/notevilwifianymore-${release_version}-source.tar.gz"
+            "${RUNNER_TEMP}/notevilwifianymore-${release_version}-linux-x86_64.tar.gz"
+            "${RUNNER_TEMP}/SHA256SUMS.txt"
+          )
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+          else
+            gh release create "$RELEASE_TAG" \
+              --verify-tag \
+              --title "notEvilWifianymore ${release_version}" \
+              --notes-file "${RUNNER_TEMP}/RELEASE_NOTES.md" \
+              "${assets[@]}"
+          fi

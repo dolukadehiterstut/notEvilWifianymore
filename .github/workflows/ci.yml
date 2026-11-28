@@ -1,0 +1,202 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+
+jobs:
+  build-test:
+    name: ${{ matrix.compiler.name }} / ${{ matrix.build_type }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler:
+          - { name: GCC, cc: gcc, cxx: g++ }
+          - { name: Clang, cc: clang, cxx: clang++ }
+        build_type: [Debug, Release]
+    env:
+      CC: ${{ matrix.compiler.cc }}
+      CXX: ${{ matrix.compiler.cxx }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang cmake ninja-build pkg-config \
+            libpcap-dev libnl-3-dev libnl-genl-3-dev libyaml-cpp-dev \
+            nlohmann-json3-dev libsqlite3-dev libseccomp-dev \
+            libgtest-dev libspdlog-dev
+
+      - name: Configure
+        run: cmake --preset "${{ matrix.build_type }}"
+
+      - name: Build with strict warnings
+        run: cmake --build --preset "${{ matrix.build_type }}" --parallel
+
+      - name: Run unit and golden tests
+        run: ctest --test-dir "build/${{ matrix.build_type }}" --output-on-failure
+
+  seccomp-smoke:
+    name: Seccomp CLI smoke
+    runs-on: ubuntu-24.04
+    env:
+      CC: gcc
+      CXX: g++
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config \
+            libpcap-dev libnl-3-dev libnl-genl-3-dev libyaml-cpp-dev \
+            nlohmann-json3-dev libsqlite3-dev libseccomp-dev \
+            libgtest-dev libspdlog-dev
+
+      - name: Configure and build
+        run: |
+          cmake --preset Release
+          cmake --build --preset Release --parallel
+
+      - name: Exercise passive CLI modes with sandbox enabled
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="build/Release/notevilwifianymore"
+          fixtures="tests/fixtures"
+          tmp_dir="${RUNNER_TEMP}/newa-smoke"
+          mkdir -p "$tmp_dir"
+
+          "$binary" --version
+
+          "$binary" monitor --dry-run -i wlan0 --sandbox \
+            > "$tmp_dir/dry-run.txt" 2>&1
+          grep -q 'sandbox: on' "$tmp_dir/dry-run.txt"
+
+          "$binary" baseline-diff \
+            --left "$fixtures/baseline.json" \
+            --right "$fixtures/baseline.json" \
+            --sandbox > "$tmp_dir/baseline-diff.txt" 2> "$tmp_dir/baseline-diff.log"
+
+          "$binary" replay \
+            -r "$fixtures/sample.pcap" \
+            --baseline "$fixtures/baseline.json" \
+            --db "$tmp_dir/alerts.sqlite" \
+            --history-max-rows 1000 \
+            --sandbox \
+            --json-log > "$tmp_dir/alerts.jsonl" 2> "$tmp_dir/replay.log"
+          test -s "$tmp_dir/alerts.jsonl"
+          grep -q '"schema_version":"1.0"' "$tmp_dir/alerts.jsonl"
+
+          "$binary" query \
+            --db "$tmp_dir/alerts.sqlite" \
+            --sandbox \
+            --json > "$tmp_dir/query.jsonl" 2> "$tmp_dir/query.log"
+          test -s "$tmp_dir/query.jsonl"
+          grep -q '"schema_version":"1.0"' "$tmp_dir/query.jsonl"
+
+          printf 'sandboxed replay alerts: %s\n' "$(wc -l < "$tmp_dir/alerts.jsonl")"
+          printf 'sandboxed query alerts: %s\n' "$(wc -l < "$tmp_dir/query.jsonl")"
+
+  sanitizers:
+    name: Sanitizer / ${{ matrix.sanitizer }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [ASan, UBSan, TSan]
+    env:
+      CC: gcc
+      CXX: g++
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config \
+            libpcap-dev libnl-3-dev libnl-genl-3-dev libyaml-cpp-dev \
+            nlohmann-json3-dev libsqlite3-dev libseccomp-dev \
+            libgtest-dev libspdlog-dev
+
+      - name: Configure
+        run: cmake --preset "${{ matrix.sanitizer }}"
+
+      - name: Build
+        run: cmake --build --preset "${{ matrix.sanitizer }}" --parallel
+
+      - name: Run sanitized tests
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+          TSAN_OPTIONS: halt_on_error=1
+        run: |
+          # The in-child seccomp enforcement test is covered by the normal
+          # matrix; sanitizer runtimes make extra syscalls inside that child.
+          ctest --test-dir "build/${{ matrix.sanitizer }}" --output-on-failure \
+            -E 'SandboxTest\.EnforcesPolicyInChild'
+
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-24.04
+    env:
+      CC: gcc
+      CXX: g++
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config lcov \
+            libpcap-dev libnl-3-dev libnl-genl-3-dev libyaml-cpp-dev \
+            nlohmann-json3-dev libsqlite3-dev libseccomp-dev \
+            libgtest-dev libspdlog-dev
+
+      - name: Configure
+        run: cmake --preset Coverage
+
+      - name: Build
+        run: cmake --build --preset Coverage --parallel
+
+      - name: Run tests
+        run: ctest --test-dir build/Coverage --output-on-failure
+
+      - name: Collect coverage
+        run: |
+          lcov --capture --directory build/Coverage \
+            --output-file coverage.info --ignore-errors mismatch
+          lcov --remove coverage.info '/usr/*' '*/_deps/*' '*/tests/*' \
+            --output-file coverage-filtered.info --ignore-errors unused
+          lcov --list coverage-filtered.info
+
+      - name: Upload coverage artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: |
+            coverage.info
+            coverage-filtered.info
+          if-no-files-found: error

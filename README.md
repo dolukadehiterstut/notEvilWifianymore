@@ -1,5 +1,10 @@
 # notEvilWifianymore
 
+[![CI](https://github.com/dolukadehiterstut/notEvilWifianymore/actions/workflows/ci.yml/badge.svg)](https://github.com/dolukadehiterstut/notEvilWifianymore/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/dolukadehiterstut/notEvilWifianymore?include_prereleases)](https://github.com/dolukadehiterstut/notEvilWifianymore/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Radio: passive only](https://img.shields.io/badge/radio-passive%20only-green.svg)](#what-this-is-and-is-not)
+
 **A strictly passive 802.11 wireless intrusion detection system (WIDS) for people who want to know when someone is impersonating, jamming, or cloning their Wi-Fi — without ever becoming a transmitter themselves.**
 
 `notEvilWifianymore` listens to the air, learns what your own access points normally look like, and raises alerts when observed frames contradict that baseline. It is a defensive observer: **no injection, no replay, no deauthentication, no credential cracking, no TX of any kind.**
@@ -8,7 +13,7 @@
 
 - Repository: <https://github.com/dolukadehiterstut/notEvilWifianymore.git>
 - Binary / CLI: `notevilwifianymore`
-- Version: `0.1.0` (Phase 2C seccomp sandbox)
+- Version: `0.1.0` (feature phase 2C; delivery phase 3A)
 - Language: C++17
 - Alert schema: `1.0`
 - History schema: `1`
@@ -39,6 +44,8 @@
 - [Roadmap](#roadmap)
 - [Naming conventions](#naming-conventions)
 - [License](#license)
+- [Project policies](#project-policies)
+- [Contributing](#contributing)
 
 ---
 
@@ -75,7 +82,7 @@ An evil-twin or deauth detector must observe frames; it does not need to transmi
 
 ## Status
 
-Phase 2C keeps the complete passive Phase 1/2A/2B core and adds an opt-in syscall sandbox:
+Phase 3A wraps the complete passive Phase 1/2A/2B/2C core in CI and release automation. Runtime behavior is unchanged from Phase 2C:
 
 | Area | Included now |
 |---|---|
@@ -94,7 +101,9 @@ Phase 2C keeps the complete passive Phase 1/2A/2B core and adds an opt-in syscal
 | Configuration | Auto-discovery, CLI > env > YAML precedence, per-mode validation, validated `SIGHUP` reload |
 | Output | Console view (stderr with JSONL stdout) + JSON Lines file/stdout + SQLite query/export |
 | CLI | `learn`, `monitor`, `replay`, `baseline-diff`, `query`, `--db`, `--history`, `--history-max-rows`, `--sandbox`, `--dry-run`, `--json-log`, `--raw-macs`, `--min-severity`, `--rules`, `--evidence` |
-| Docs | `docs/ARCHITECTURE.md`, `docs/SCHEMA.md`, `config/rules.example.yaml`, `CHANGELOG.md` |
+| Delivery | GitHub Actions CI matrix, sanitizers, coverage, sandboxed CLI smoke checks, tag-driven releases |
+| Policies | `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, issue and PR templates |
+| Docs | `docs/ARCHITECTURE.md`, `docs/SCHEMA.md`, `docs/RELEASING.md`, `config/rules.example.yaml`, `CHANGELOG.md` |
 | Tests | GoogleTest suite (78 tests) plus a real pcap golden replay |
 
 Not included yet: scenario generator, dashboard, and packaging.
@@ -264,7 +273,7 @@ cmake --build build/Release -j "$(nproc)"
 ctest --test-dir build/Release --output-on-failure
 ```
 
-The binary is written to `build/Release/notevilwifianymore`.
+The binary is written to `build/Release/notevilwifianymore`. CI runs these same commands across compilers and build types; see [docs/RELEASING.md](docs/RELEASING.md) for the complete workflow and release process.
 
 ### Sanitizer and coverage presets
 
@@ -956,7 +965,7 @@ Never commit credentials, tokens, or sudo passwords to the repository. If a secr
 
 ## Operations / service example
 
-Phase 2B does not ship packaging, but a systemd unit can be written manually. Adjust paths and user/group to your system.
+Phase 3A still does not ship packaging, but a systemd unit can be written manually. Adjust paths and user/group to your system.
 
 ```ini
 [Unit]
@@ -1002,6 +1011,8 @@ ctest --test-dir build/Release --output-on-failure
 ```
 
 Expected result in the verified build: **78/78 tests passed**.
+
+CI runs the same suite on GCC/Clang Debug/Release builds, then runs ASan, UBSan, TSan, coverage, and sandboxed CLI smoke-check jobs. See [docs/RELEASING.md](docs/RELEASING.md#ci-workflow) for details.
 
 The suite includes a real `tests/fixtures/sample.pcap` capture (radiotap link type, 67 frames) with two golden files:
 
@@ -1067,7 +1078,7 @@ capsh --print | grep -E 'cap_net_(raw|admin)'
 
 ## Roadmap
 
-Phase 2C ends at a hardened, passive detection core with local alert history, query/export, and an opt-in seccomp sandbox. Later phases are expected to add:
+Phase 3A adds CI, release automation, and community policy without changing the passive detection core. Later phases are expected to add:
 
 - Deterministic scenario generator and larger regression captures.
 - Web dashboard / SIEM adapter.
@@ -1099,9 +1110,19 @@ This project is released under the MIT License. See [LICENSE](LICENSE) for the f
 
 ---
 
+## Project policies
+
+- [SECURITY.md](SECURITY.md) — supported versions, private vulnerability reporting, and in-scope boundaries.
+- [CONTRIBUTING.md](CONTRIBUTING.md) — development workflow, required checks, and detector/fixture rules.
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — community expectations and enforcement process.
+- [docs/RELEASING.md](docs/RELEASING.md) — CI jobs, versioning rules, and tag-driven release steps.
+- Issue forms and the pull request checklist live in `.github/`.
+
+---
+
 ## Contributing
 
-When changing detection logic:
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full workflow. In short, when changing detection logic:
 
 1. Keep the tool strictly receive-only.
 2. Add or update a GoogleTest case for the rule you touch.
@@ -1109,4 +1130,4 @@ When changing detection logic:
 4. Preserve the `newa-` ID prefix and schema versioning rules.
 5. Run the full build and `ctest` before submitting a change.
 
-Bug reports are most useful when they include the CLI mode, YAML config with secrets removed, sanitised version output, and relevant log lines.
+Bug reports are most useful when they include the CLI mode, YAML config with secrets removed, sanitised version output, and relevant log lines. Use the [bug report form](https://github.com/dolukadehiterstut/notEvilWifianymore/issues/new/choose) so those details are captured consistently; report vulnerabilities privately via [SECURITY.md](SECURITY.md).

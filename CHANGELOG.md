@@ -2,6 +2,30 @@
 
 All notable changes to `notEvilWifianymore` are documented here. The project follows semantic versioning for the package version; phase headings describe increments within `0.1.0`.
 
+## Phase 3A - 2026-11-28
+
+Delivery automation and repository policy for the passive WIDS. No runtime behavior or radio capability changed.
+
+### Added
+
+- `.github/workflows/ci.yml` with a GCC/Clang Debug/Release matrix, full `ctest` runs, ASan/UBSan/TSan jobs, GCov/LCOV coverage artifacts, and sandboxed CLI smoke checks for `monitor --dry-run`, `baseline-diff`, `replay`, and `query`.
+- `.github/workflows/release.yml` for `v*` tags: version/tag verification, build and test gates, sandboxed replay smoke check, source and Linux x86_64 binary archives, `SHA256SUMS.txt`, workflow artifacts, and GitHub Release creation/update via `gh`.
+- Repository policy documents: `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, and `docs/RELEASING.md`.
+- GitHub issue forms for bugs, feature requests, and questions, plus a pull request checklist and weekly GitHub Actions dependency updates.
+- README CI/release/license/passive-only badges and links to the new policy and release documentation.
+
+### Changed
+
+- README status, testing, operations, roadmap, and contributing sections now describe Phase 3A delivery while preserving the Phase 2C runtime feature set.
+- CI sanitizer jobs exclude only the in-child seccomp enforcement test because sanitizer runtimes use syscalls outside the fixed allowlist; the normal compiler/build matrix still runs it.
+- Expected runtime test count remains 78/78; no golden fixtures were changed.
+
+### Non-goals
+
+- No TX, injection, replay generation, deauthentication generation, credential cracking, or payload parsing was added.
+- No runtime detector, parser, configuration, or schema behavior changed.
+- Scenario generation, dashboard, and packaging remain future phases.
+
 ## Phase 2C - 2026-11-28
 
 An opt-in, restrictive libseccomp sandbox for the passive WIDS. No offensive capability was added.
