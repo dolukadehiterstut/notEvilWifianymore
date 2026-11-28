@@ -79,6 +79,26 @@ jobs:
           test -s "${RUNNER_TEMP}/release-replay.jsonl"
           grep -q '"schema_version":"1.0"' "${RUNNER_TEMP}/release-replay.jsonl"
 
+      - name: Run offline validation smoke check
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="build/Release/notevilwifianymore"
+          fixtures="tests/fixtures"
+
+          "$binary" benchmark \
+            --baseline "$fixtures/office-baseline.json" \
+            --read "$fixtures/benign-office.pcap" \
+            --interface office-main \
+            --max-alerts 0 > "${RUNNER_TEMP}/release-benchmark.json" 2> "${RUNNER_TEMP}/release-benchmark.log"
+          grep -q '"passed": true' "${RUNNER_TEMP}/release-benchmark.json"
+
+          "$binary" regression \
+            --suite "$fixtures/validation-suite.json" \
+            > "${RUNNER_TEMP}/release-regression.json" 2> "${RUNNER_TEMP}/release-regression.log"
+          grep -q '"passed_cases": 3' "${RUNNER_TEMP}/release-regression.json"
+          grep -q '"failed_cases": 0' "${RUNNER_TEMP}/release-regression.json"
+
       - name: Build release archives
         shell: bash
         run: |
@@ -120,6 +140,7 @@ jobs:
             printf '%s\n' '- Built with GCC and the project strict-warning flags.'
             printf '%s\n' '- Full GoogleTest suite passed.'
             printf '%s\n' '- Sandboxed offline replay smoke check passed.'
+            printf '%s\n' '- Offline validation benchmark and regression smoke checks passed.'
             printf '\n%s\n' 'See `CHANGELOG.md` for the detailed phase history.'
           } > "$notes"
           cat "$notes"

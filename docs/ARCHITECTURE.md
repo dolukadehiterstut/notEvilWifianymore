@@ -1,14 +1,15 @@
-# Architecture and Phase 3B decisions
+# Architecture and Phase 3C decisions
 
 This document describes the runtime architecture of `notEvilWifianymore` and records the defensive interpretation chosen where the Phase 2A/2B requirements were ambiguous.
 
 ## Scope and invariants
 
-`notEvilWifianymore` is a receive-only 802.11 WIDS. The Phase 2A hardening, Phase 2B history layer, Phase 2C sandbox, Phase 3A delivery automation, and Phase 3B offline scenario generator keep these invariants:
+`notEvilWifianymore` is a receive-only 802.11 WIDS. The Phase 2A hardening, Phase 2B history layer, Phase 2C sandbox, Phase 3A delivery automation, Phase 3B offline scenario generator, and Phase 3C offline validation keep these invariants:
 
 - There is no transmit path. The process never injects frames, generates live replay traffic, sends deauthentication or disassociation frames, probes networks, or cracks credentials.
 - Parsers consume captured bytes; they never synthesize frames for live analysis. Evidence writing copies already-captured bytes into a pcap container.
 - The offline scenario generator writes synthetic bytes into pcap files for tests. It never opens a radio, calls `pcap_open_live()`, touches nl80211, or emits frames on a channel.
+- Offline validation reads pcap/pcapng files from disk and merges them by timestamp for analysis. It never opens a live adapter, captures from the air, or uses radio state as a test input.
 - The application does not interpret or log data-payload contents such as credentials.
 - All externally supplied limits are validated before they affect detection, alerting, or evidence retention.
 - The alert JSON schema remains `"1.0"`. New information is expressed through existing fields.
@@ -57,7 +58,7 @@ Precedence is therefore **CLI > environment > YAML > built-in defaults**. CLI-bo
 `validate_for_mode()` differs by mode:
 
 - `baseline-diff` and `query` skip interface validation.
-- `scenario` skips configuration discovery and validation entirely because it only writes files.
+- `scenario`, `benchmark`, and `regression` skip configuration discovery and validation entirely because they are file-only modes.
 - `replay` substitutes a temporary `offline-replay` interface name for validation, so `-i` is not required.
 - `learn` and `monitor` require at least one interface.
 
@@ -205,6 +206,16 @@ Decision: **scenario generation is deterministic, offline-only, and uses the sam
 
 The top-level `scenario` subcommand is dispatched before signal-handler installation, sandbox preparation, and the live banner. It deliberately does not discover, load, or validate a runtime configuration; the output directory and timestamp are the only environment-dependent inputs. The `mixed` scenario emits frames that cover ET-001..ET-008 and DA-001..DA-005, while `benign` is expected to emit no alerts.
 
+## Validation decisions
+
+Decision: **validation is offline-only, deterministic, and uses the same parser/detector pipeline as replay.**
+
+`newa::validation::run_capture_set()` opens each capture with `pcap_open_offline()`. Link types `127` (radiotap) and `105` (raw 802.11) are accepted; packets larger than 4096 bytes are skipped, invalid timestamps are rejected, and each run is capped at one million packets. Packets from all inputs are stably sorted by timestamp, then input index, then per-capture sequence number. That deterministic merge models several adapters without opening a radio. Each `CaptureMeta` carries the logical `interface_name`, and results expose `frames_by_interface` so multi-adapter replay is observable.
+
+`benchmark` loads a baseline, replays one or more benign captures with a fixed client salt, and compares emitted alerts with `--max-alerts`. `regression` loads a schema-`1` suite manifest, resolves all relative paths against the manifest directory, replays each case, checks total and per-rule expectations, and optionally compares exact golden alert JSONL lines. Golden lines come from `Alert::to_json_line()` with the trailing newline removed by the line reader, so comparison is exact and schema changes are caught.
+
+Both subcommands are dispatched before signal handlers, sandbox setup, config discovery, and the live banner, just like `scenario`. They use a fresh `DetectorConfig{}` and `AlertPolicy{}` so validation measures the documented defaults unless the suite changes its baseline or salt. JSON results go to stdout; human summaries and failures go to stderr. A nonzero exit status means a benchmark budget or suite expectation failed.
+
 ## Non-goals and threat model
 
 The detector treats observed frames as untrusted input. Parsers reject truncated, malformed, or unknown fields instead of guessing; malformed frames are counted, not alerted on. Configuration and rules files are trusted operator input but are still validated so a typo cannot silently weaken detection.
@@ -218,4 +229,4 @@ Out of scope and intentionally absent:
 
 ## Test coverage
 
-Phase 2A added focused tests for rule loading and validation, override application, YAML defaults, CLI/environment/YAML precedence, mode-specific validation, config discovery, privacy pseudonyms, trust scoring, evidence pcap writing, pipeline enrichment, and stderr console routing. Phase 2B adds SQLite round-trip and field-preservation checks, filter/count/prune coverage, read-only and schema-version rejection, bounded sink retention, history config/environment loading, and query CLI parsing. Phase 2C adds sandbox config/environment/CLI precedence, opt-in no-op behavior, and a forked child that verifies allowed file/netlink calls still work while `AF_INET` sockets and `execve` return `EPERM`. Phase 3B adds scenario name parsing, generation of all ten scenarios, byte-level determinism, generated baseline/manifest validation, benign zero-alert replay, mixed-scenario replay across all target rules, and scenario CLI parsing. The pcap golden fixture was refreshed intentionally in Phase 2A to reflect pseudonymous client addresses, real trust scores, and empty evidence references; Phases 2B, 2C, and 3B do not change it.
+Phase 2A added focused tests for rule loading and validation, override application, YAML defaults, CLI/environment/YAML precedence, mode-specific validation, config discovery, privacy pseudonyms, trust scoring, evidence pcap writing, pipeline enrichment, and stderr console routing. Phase 2B adds SQLite round-trip and field-preservation checks, filter/count/prune coverage, read-only and schema-version rejection, bounded sink retention, history config/environment loading, and query CLI parsing. Phase 2C adds sandbox config/environment/CLI precedence, opt-in no-op behavior, and a forked child that verifies allowed file/netlink calls still work while `AF_INET` sockets and `execve` return `EPERM`. Phase 3B adds scenario name parsing, generation of all ten scenarios, byte-level determinism, generated baseline/manifest validation, benign zero-alert replay, mixed-scenario replay across all target rules, and scenario CLI parsing. Phase 3C adds benchmark CLI parsing, benign zero-alert and over-budget benchmarks, timestamp-merged multi-adapter replay with per-interface counts, all three golden validation cases, golden drift detection, and suite schema rejection. The pcap golden fixture was refreshed intentionally in Phase 2A to reflect pseudonymous client addresses, real trust scores, and empty evidence references; Phases 2B, 2C, 3B, and 3C do not change it.

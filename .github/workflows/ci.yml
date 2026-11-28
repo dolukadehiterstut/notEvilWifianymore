@@ -174,6 +174,72 @@ jobs:
 
           printf 'scenario replay alerts: %s\n' "$(wc -l < "$tmp_dir/alerts.jsonl")"
 
+  validation-smoke:
+    name: Offline validation smoke
+    runs-on: ubuntu-24.04
+    env:
+      CC: gcc
+      CXX: g++
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config \
+            libpcap-dev libnl-3-dev libnl-genl-3-dev libyaml-cpp-dev \
+            nlohmann-json3-dev libsqlite3-dev libseccomp-dev \
+            libgtest-dev libspdlog-dev
+
+      - name: Configure and build
+        run: |
+          cmake --preset Release
+          cmake --build --preset Release --parallel
+
+      - name: Run offline benchmark and regression checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="build/Release/notevilwifianymore"
+          fixtures="tests/fixtures"
+          tmp_dir="${RUNNER_TEMP}/newa-validation-smoke"
+
+          "$binary" benchmark \
+            --baseline "$fixtures/office-baseline.json" \
+            --read "$fixtures/benign-office.pcap" \
+            --interface office-main \
+            --max-alerts 0 > "$tmp_dir-benign.json" 2> "$tmp_dir-benign.log"
+          grep -q '"frames": 24' "$tmp_dir-benign.json"
+          grep -q '"alerts": 0' "$tmp_dir-benign.json"
+          grep -q '"passed": true' "$tmp_dir-benign.json"
+
+          "$binary" benchmark \
+            --baseline "$fixtures/office-baseline.json" \
+            --read "$fixtures/multi-adapter-west.pcap" \
+            --read "$fixtures/multi-adapter-east.pcap" \
+            --interface office-west \
+            --interface office-east \
+            --max-alerts 30 > "$tmp_dir-multi.json" 2> "$tmp_dir-multi.log"
+          grep -q '"frames": 20' "$tmp_dir-multi.json"
+          grep -q '"alerts": 7' "$tmp_dir-multi.json"
+          grep -q '"office-west": 9' "$tmp_dir-multi.json"
+          grep -q '"office-east": 11' "$tmp_dir-multi.json"
+          grep -q '"passed": true' "$tmp_dir-multi.json"
+
+          "$binary" regression \
+            --suite "$fixtures/validation-suite.json" \
+            > "$tmp_dir-regression.json" 2> "$tmp_dir-regression.log"
+          grep -q '"validation_suite_schema": "1"' "$tmp_dir-regression.json"
+          grep -q '"passed_cases": 3' "$tmp_dir-regression.json"
+          grep -q '"failed_cases": 0' "$tmp_dir-regression.json"
+          grep -q '"passed": true' "$tmp_dir-regression.json"
+
+          printf 'validation suite: %s passed, %s failed\n' \
+            "$(grep -o '"passed_cases": [0-9]*' "$tmp_dir-regression.json" | cut -d' ' -f2)" \
+            "$(grep -o '"failed_cases": [0-9]*' "$tmp_dir-regression.json" | cut -d' ' -f2)"
+
   sanitizers:
     name: Sanitizer / ${{ matrix.sanitizer }}
     runs-on: ubuntu-24.04

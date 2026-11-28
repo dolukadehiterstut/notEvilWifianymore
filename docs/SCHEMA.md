@@ -160,6 +160,90 @@ Example manifest:
 }
 ```
 
+## Validation suite manifest schema `1`
+
+Phase 3C uses a JSON manifest for offline regression suites. It references capture files and baselines; it contains no radio state, credentials, payload data, or live capture parameters. All relative paths are resolved against the manifest's directory, and absolute paths are also accepted.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `validation_suite_schema` | string | Manifest layout version, currently `"1"`; any other value is rejected |
+| `client_salt` | string | Optional non-empty salt used for client pseudonyms and alert IDs; defaults to `newa-validation` |
+| `cases` | array | Non-empty array of case objects; names must be unique |
+
+Each case has:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | string | Non-empty unique case name used in the result JSON |
+| `baseline` | string | Baseline JSON `1.0` path, relative to the manifest |
+| `captures` | array | Non-empty array of capture objects |
+| `captures[].path` | string | Non-empty pcap/pcapng path, relative to the manifest |
+| `captures[].interface` | string | Optional logical adapter name; defaults to `adapter-N` in array order |
+| `expect` | object | Optional expectations object |
+| `expect.max_alerts` | integer | Optional maximum total emitted alerts |
+| `expect.rules` | object | Optional map from rule ID to an exact integer count or a `min`/`max` object |
+| `expect.rules.<RULE>.min` | integer | Optional inclusive lower bound; defaults to `0` |
+| `expect.rules.<RULE>.max` | integer | Optional inclusive upper bound; omission means unbounded |
+| `expected_alerts` | string | Optional path to golden alert JSONL for exact line-by-line comparison |
+
+A rule expectation given as an integer requires exactly that count. An object may specify `min`, `max`, both, or neither; `min > max` is rejected. All integers must be non-negative unsigned values that fit the platform's `size_t`.
+
+Golden alert files contain one unchanged `Alert::to_json_line()` record per line, using alert schema `1.0`. The line reader strips `\r` and compares without each record's trailing newline. Because the salt affects both client pseudonyms and alert IDs, golden files must be generated with the suite's `client_salt`.
+
+Committed validation golden files are refreshed with:
+
+```bash
+NEWA_UPDATE_VALIDATION_GOLDEN=1 ./build/Release/newa_tests \
+  --gtest_filter='ValidationSuiteTest.RunsAllCasesAgainstGoldenAlerts'
+```
+
+Review the diff before committing; never refresh a golden file merely to hide a regression.
+
+### Benchmark result JSON
+
+`benchmark` writes one JSON object to stdout:
+
+```json
+{
+  "frames": 24,
+  "malformed": 0,
+  "alerts": 0,
+  "alerts_by_rule": {},
+  "frames_by_interface": { "office-main": 24 },
+  "alerts_per_1000_frames": 0.0,
+  "passed": true
+}
+```
+
+`frames` counts successfully parsed frames; `malformed` counts frames rejected by the parser. `alerts_per_1000_frames` is `alerts * 1000 / frames`. `passed` is true only when `alerts <= --max-alerts`. Human summary text is written to stderr.
+
+### Regression result JSON
+
+`regression` writes one JSON object to stdout:
+
+```json
+{
+  "validation_suite_schema": "1",
+  "passed": true,
+  "passed_cases": 3,
+  "failed_cases": 0,
+  "cases": [
+    {
+      "name": "benign-office",
+      "frames": 24,
+      "malformed": 0,
+      "alerts": 0,
+      "alerts_by_rule": {},
+      "frames_by_interface": { "office-main": 24 },
+      "passed": true,
+      "failures": []
+    }
+  ]
+}
+```
+
+Each `failures` entry is a human-readable string describing a baseline load failure, capture replay failure, alert-count violation, per-rule violation, or golden mismatch. `passed` is true only when the suite has at least one case and `failed_cases` is zero. Case failures and the final summary are also written to stderr.
+
 ## Golden fixture note
 
 `tests/fixtures/alerts.json` was regenerated for Phase 2A. The intentional changes are:

@@ -1,6 +1,6 @@
 # Releasing and CI
 
-Phase 3A adds continuous integration and tag-driven release automation around the passive WIDS. Phase 3B adds offline scenario generation and a generation/replay smoke check. Neither changes runtime behavior or the project's receive-only boundary.
+Phase 3A adds continuous integration and tag-driven release automation around the passive WIDS. Phase 3B adds offline scenario generation and a generation/replay smoke check. Phase 3C adds offline validation benchmarks and regression suites with their own smoke check. None of these phases changes runtime behavior or the project's receive-only boundary.
 
 ## CI workflow
 
@@ -11,6 +11,7 @@ Phase 3A adds continuous integration and tag-driven release automation around th
 | `build-test` | GCC/Clang × Debug/Release matrix using CMake presets and the full `ctest` suite |
 | `seccomp-smoke` | `--version`, `monitor --dry-run`, `baseline-diff`, offline `replay`, and `query` with `--sandbox` enabled |
 | `scenario-smoke` | Offline `scenario --list`, `scenario --name mixed`, and replay of the generated mixed capture |
+| `validation-smoke` | Offline benign benchmark, multi-adapter benchmark, and golden `regression --suite` check |
 | `sanitizers` | ASan, UBSan, and TSan builds and tests |
 | `coverage` | GCov/LCOV data collection, filtered report, and workflow artifact upload |
 
@@ -20,7 +21,7 @@ All builds use the project's strict warning flags. Secrets are not required by C
 
 - Package version: `project(... VERSION ...)` in `CMakeLists.txt`.
 - Human-facing phase history: `CHANGELOG.md`.
-- Alert schema: `1.0`; baseline schema: `1.0`; SQLite history schema: `1`; scenario manifest schema: `1`.
+- Alert schema: `1.0`; baseline schema: `1.0`; SQLite history schema: `1`; scenario manifest schema: `1`; validation suite manifest schema: `1`.
 
 A release tag must be `v` plus the exact CMake project version, for example `v0.1.0`. The release workflow verifies this before publishing.
 
@@ -43,6 +44,7 @@ A release tag must be `v` plus the exact CMake project version, for example `v0.
    - verifies the tag against the CMake version,
    - builds and runs the full test suite,
    - runs a sandboxed offline replay smoke check,
+   - runs an offline validation benchmark/regression smoke check,
    - creates a source archive and a Linux x86_64 binary archive,
    - writes `SHA256SUMS.txt`,
    - uploads those assets as a workflow artifact,
@@ -71,6 +73,15 @@ rm -rf /tmp/newa-scenario-smoke
 ./build/Release/notevilwifianymore replay \
   -r /tmp/newa-scenario-smoke/mixed.pcap \
   --baseline /tmp/newa-scenario-smoke/mixed.baseline.json
+
+./build/Release/notevilwifianymore benchmark \
+  -b tests/fixtures/office-baseline.json \
+  -r tests/fixtures/benign-office.pcap \
+  --interface office-main \
+  --max-alerts 0
+
+./build/Release/notevilwifianymore regression \
+  -s tests/fixtures/validation-suite.json
 ```
 
 ## Recovery

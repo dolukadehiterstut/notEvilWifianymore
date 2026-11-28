@@ -10,7 +10,16 @@
 namespace newa {
 
 struct CliOptions {
-  enum class Mode { Learn, Monitor, Replay, BaselineDiff, Query, Scenario };
+  enum class Mode {
+    Learn,
+    Monitor,
+    Replay,
+    BaselineDiff,
+    Query,
+    Scenario,
+    Benchmark,
+    Regression
+  };
 
   Mode mode = Mode::Monitor;
   Config config;
@@ -39,6 +48,12 @@ struct CliOptions {
   std::string scenario_output_dir;
   std::uint64_t scenario_start_us = 1000000ULL;
   bool scenario_list = false;
+  std::vector<std::string> validation_captures;
+  std::vector<std::string> validation_interfaces;
+  std::string validation_baseline;
+  std::string validation_client_salt = "newa-validation";
+  std::size_t benchmark_max_alerts = 0U;
+  std::string regression_suite;
   std::vector<std::string> interfaces;
   std::vector<std::uint16_t> channels;
   std::vector<std::string> learn_ssids;

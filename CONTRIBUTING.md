@@ -22,7 +22,7 @@ cmake --build --preset Release --parallel
 ctest --test-dir build/Release --output-on-failure
 ```
 
-The expected Release result is **78/78 tests passed**. If you intentionally change the test count or a golden file, explain it in the pull request and `CHANGELOG.md`.
+The expected Release result is **94/94 tests passed**. If you intentionally change the test count or a golden file, explain it in the pull request and `CHANGELOG.md`.
 
 ## Development workflow
 
@@ -44,9 +44,10 @@ Run these locally before requesting review:
 | Address/undefined sanitizers | `cmake --preset ASan && cmake --build --preset ASan --parallel && ctest --test-dir build/ASan --output-on-failure` |
 | Thread sanitizer | `cmake --preset TSan && cmake --build --preset TSan --parallel && ctest --test-dir build/TSan --output-on-failure -E 'SandboxTest\.EnforcesPolicyInChild'` |
 | Coverage | `cmake --preset Coverage && cmake --build --preset Coverage --parallel && ctest --test-dir build/Coverage --output-on-failure` |
+| Offline validation smoke | `./build/Release/notevilwifianymore benchmark -b tests/fixtures/office-baseline.json -r tests/fixtures/benign-office.pcap --max-alerts 0 && ./build/Release/notevilwifianymore regression -s tests/fixtures/validation-suite.json` |
 | Workflow syntax | `actionlint` if `.github/workflows/` changed |
 
-The full CI workflow runs a GCC/Clang Debug/Release matrix, sanitizer jobs, a coverage job, and sandboxed CLI smoke checks. See [docs/RELEASING.md](docs/RELEASING.md) for details.
+The full CI workflow runs a GCC/Clang Debug/Release matrix, sanitizer jobs, a coverage job, sandboxed CLI smoke checks, and offline validation smoke checks. See [docs/RELEASING.md](docs/RELEASING.md) for details.
 
 ## Adding or changing a detector
 
@@ -59,7 +60,7 @@ The full CI workflow runs a GCC/Clang Debug/Release matrix, sanitizer jobs, a co
 
 ## Golden fixtures
 
-`tests/fixtures/frames.json` and `tests/fixtures/alerts.json` are exact-output regression fixtures for `tests/fixtures/sample.pcap`.
+`tests/fixtures/frames.json` and `tests/fixtures/alerts.json` are exact-output regression fixtures for `tests/fixtures/sample.pcap`. Phase 3C adds `tests/fixtures/validation-suite.json` plus `*-alerts.jsonl` golden files for the benign, multi-adapter, and attack regression cases.
 
 - Do not regenerate them to hide a failing test.
 - If a detection or parser change is intentionally reflected in the golden output, refresh only the affected fixture:
@@ -69,6 +70,14 @@ The full CI workflow runs a GCC/Clang Debug/Release matrix, sanitizer jobs, a co
     --gtest_filter='PcapFixtureTest.ReplayMatchesGoldenAlerts'
   ```
 
+- Refresh Phase 3C validation golden files only after an intentional detection change:
+
+  ```bash
+  NEWA_UPDATE_VALIDATION_GOLDEN=1 ./build/Release/newa_tests \
+    --gtest_filter='ValidationSuiteTest.RunsAllCasesAgainstGoldenAlerts'
+  ```
+
+- Regenerate validation captures, office baseline, and suite manifest with `python3 tests/fixtures/generate_validation_fixtures.py`; golden JSONL is deliberately refreshed by the C++ test, not the Python generator.
 - Review the diff line by line and explain it in the pull request.
 
 ## Style and review expectations

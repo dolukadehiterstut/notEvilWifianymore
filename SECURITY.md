@@ -7,7 +7,7 @@
 | `0.1.x` | Yes |
 | `< 0.1` | No |
 
-Security fixes are developed on `main` and included in the next patch release. The package version is defined in `CMakeLists.txt`; alert schema `1.0`, baseline schema `1.0`, and SQLite history schema `1` are versioned separately.
+Security fixes are developed on `main` and included in the next patch release. The package version is defined in `CMakeLists.txt`; alert schema `1.0`, baseline schema `1.0`, SQLite history schema `1`, scenario manifest schema `1`, and validation suite manifest schema `1` are versioned separately.
 
 ## Reporting a vulnerability
 
@@ -19,7 +19,7 @@ A useful report includes:
 
 - Affected version or commit.
 - CLI mode and relevant redacted configuration.
-- Minimal reproduction steps using offline `replay` where possible.
+- Minimal reproduction steps using offline `replay`, `benchmark`, or `regression` where possible.
 - Observed impact and expected behavior.
 - Any sanitizer output, logs, or fixture changes needed to reproduce it.
 
@@ -28,7 +28,7 @@ Please remove secrets, client salts, raw client identifiers, and unnecessary cap
 ## In scope
 
 - Memory-safety or undefined behavior in radiotap, 802.11, IE, baseline, or history parsing.
-- Input validation bypasses in YAML configuration, rule overrides, CLI flags, or environment variables.
+- Input validation bypasses in YAML configuration, rule overrides, CLI flags, environment variables, scenario manifests, or validation suite manifests.
 - Privilege-drop, `PR_SET_NO_NEW_PRIVS`, or libseccomp policy weaknesses.
 - SQLite handling issues such as SQL injection, unsafe file permissions, or unbounded growth.
 - Privacy regressions that expose raw client MACs or payload-derived data when pseudonymization is expected.
@@ -52,7 +52,7 @@ Please remove secrets, client salts, raw client identifiers, and unnecessary cap
 
 ## Safe-harbor note
 
-Security research on this project must remain passive and defensive. Do not use the sensor, fixtures, or a test network to transmit frames, attack third-party networks, or recover credentials. Reports based on offline captures and local test setups are preferred and are most useful to maintainers.
+Security research on this project must remain passive and defensive. Do not use the sensor, fixtures, validation captures, or a test network to transmit frames, attack third-party networks, or recover credentials. Reports based on redacted offline captures and local test setups are preferred and are most useful to maintainers.
 
 ## Security design invariants
 

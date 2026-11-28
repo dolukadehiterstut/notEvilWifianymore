@@ -21,8 +21,9 @@
 
 - [ ] `cmake --preset Release`
 - [ ] `cmake --build --preset Release --parallel`
-- [ ] `ctest --test-dir build/Release --output-on-failure` passes (78/78, or the expected-count change is explained)
+- [ ] `ctest --test-dir build/Release --output-on-failure` passes (94/94, or the expected-count change is explained)
 - [ ] New or changed behavior has unit-test coverage
+- [ ] Offline validation smoke checks pass if detection, parsing, or validation code changed
 - [ ] Golden fixtures were not refreshed unless the behavior change was intentional and reviewed
 - [ ] README/docs and `CHANGELOG.md` were updated
 - [ ] Workflow YAML was checked with `actionlint` if `.github/workflows/` changed

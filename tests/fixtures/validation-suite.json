@@ -1,0 +1,116 @@
+{
+  "validation_suite_schema": "1",
+  "client_salt": "newa-validation-fixtures",
+  "cases": [
+    {
+      "name": "benign-office",
+      "baseline": "office-baseline.json",
+      "captures": [
+        {
+          "path": "benign-office.pcap",
+          "interface": "office-main"
+        }
+      ],
+      "expect": {
+        "max_alerts": 0
+      },
+      "expected_alerts": "benign-office-alerts.jsonl"
+    },
+    {
+      "name": "multi-adapter-field",
+      "baseline": "office-baseline.json",
+      "captures": [
+        {
+          "path": "multi-adapter-west.pcap",
+          "interface": "office-west"
+        },
+        {
+          "path": "multi-adapter-east.pcap",
+          "interface": "office-east"
+        }
+      ],
+      "expect": {
+        "max_alerts": 20,
+        "rules": {
+          "ET-001": {
+            "min": 1
+          },
+          "ET-007": {
+            "min": 1
+          },
+          "DA-001": {
+            "min": 1
+          },
+          "DA-002": {
+            "min": 1
+          },
+          "DA-003": {
+            "min": 1
+          },
+          "DA-004": {
+            "min": 1
+          },
+          "DA-005": {
+            "min": 1
+          }
+        }
+      },
+      "expected_alerts": "multi-adapter-field-alerts.jsonl"
+    },
+    {
+      "name": "attack-regression",
+      "baseline": "baseline.json",
+      "captures": [
+        {
+          "path": "sample.pcap",
+          "interface": "lab-radio"
+        }
+      ],
+      "expect": {
+        "max_alerts": 30,
+        "rules": {
+          "ET-001": {
+            "min": 1
+          },
+          "ET-002": {
+            "min": 1
+          },
+          "ET-003": {
+            "min": 1
+          },
+          "ET-004": {
+            "min": 1
+          },
+          "ET-005": {
+            "min": 1
+          },
+          "ET-006": {
+            "min": 1
+          },
+          "ET-007": {
+            "min": 1
+          },
+          "ET-008": {
+            "min": 1
+          },
+          "DA-001": {
+            "min": 1
+          },
+          "DA-002": {
+            "min": 1
+          },
+          "DA-003": {
+            "min": 1
+          },
+          "DA-004": {
+            "min": 1
+          },
+          "DA-005": {
+            "min": 1
+          }
+        }
+      },
+      "expected_alerts": "attack-regression-alerts.jsonl"
+    }
+  ]
+}

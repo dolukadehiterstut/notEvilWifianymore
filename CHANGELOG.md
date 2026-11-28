@@ -2,6 +2,35 @@
 
 All notable changes to `notEvilWifianymore` are documented here. The project follows semantic versioning for the package version; phase headings describe increments within `0.1.0`.
 
+## Phase 3C - 2026-11-28
+
+Offline detection validation: false-positive benchmarks, multi-adapter capture merging, and golden regression suites. No live-capture, radio, or detector behavior changed.
+
+### Added
+
+- `newa::validation` module with offline `run_capture_set()`, `run_false_positive_benchmark()`, `load_suite()`, `run_suite()`, and JSON result serializers.
+- Top-level `benchmark` subcommand with `-b/--baseline`, repeatable `-r/--read`, repeatable `--interface`, `--max-alerts`, and `--client-salt`. It reports alert counts, per-rule counts, frames per interface, alerts per 1000 frames, and pass/fail.
+- Top-level `regression` subcommand with `-s/--suite`. It validates manifest schema `1`, replays each case, checks total and per-rule expectations, compares exact golden alert JSONL, and reports per-case failures.
+- Offline multi-adapter model: captures are merged by timestamp, input index, and sequence number; each frame keeps its logical `interface_name`; all replay uses `pcap_open_offline()` only.
+- Validation suite manifest schema `1` with relative capture/baseline/golden paths, optional suite `client_salt`, `expect.max_alerts`, and `expect.rules` bounds.
+- Deterministic validation fixtures: `benign-office.pcap`, `office-baseline.json`, `multi-adapter-west.pcap`, `multi-adapter-east.pcap`, `validation-suite.json`, and three golden alert JSONL files. `tests/fixtures/generate_validation_fixtures.py` regenerates captures, baseline, and manifest.
+- Nine GoogleTest cases covering CLI parsing, offline config bypass, benign benchmark budgets, alert-budget failure, timestamp-merged multi-adapter replay, all golden suite cases, golden drift detection, and manifest schema rejection.
+- `validation-smoke` CI job and release-workflow validation smoke check.
+- Validation documentation in `README.md`, `docs/ARCHITECTURE.md`, `docs/SCHEMA.md`, `docs/RELEASING.md`, `CONTRIBUTING.md`, and `SECURITY.md`.
+
+### Changed
+
+- Expected test count increased from 85 to 94.
+- Version/phase line, status table, command reference, validation section, architecture/source map, schemas, recipes, testing, FAQ, glossary, and roadmap now describe Phase 3C.
+- Benchmark and regression modes skip config discovery/validation, sandbox preparation, signal handlers, and the live banner. JSON results go to stdout; human summaries and failures go to stderr.
+
+### Non-goals
+
+- No TX, injection, live replay generation, deauthentication generation, credential cracking, or payload parsing was added.
+- Validation never opens a radio, calls `pcap_open_live()`, touches nl80211, or uses wall-clock or random test data.
+- Alert schema `1.0`, baseline schema `1.0`, history schema `1`, scenario manifest schema `1`, live detector behaviour, and runtime configuration behavior are unchanged.
+- Committed fixtures are synthetic real-world-shaped captures; operators are responsible for redacting any capture before sharing it.
+
 ## Phase 3B - 2026-11-28
 
 Deterministic offline scenario generation for regression testing and documentation. No live-capture, radio, or detector behavior changed.

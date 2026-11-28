@@ -1,0 +1,134 @@
+{
+  "access_points": [
+    {
+      "beacons": 6,
+      "bssid": "aa:bb:cc:dd:ee:ff",
+      "channels": [
+        1
+      ],
+      "clock": {
+        "intercept_us": 0.0,
+        "samples": 0,
+        "slope_us_per_second": 0.0
+      },
+      "features": {
+        "beacon_interval": 100,
+        "bss_load_present": false,
+        "capabilities": 1041,
+        "channel_switch_present": false,
+        "ds_channel": 1,
+        "he_capabilities": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "ht_capabilities": [
+          0,
+          0
+        ],
+        "ie_ids": [
+          0,
+          1,
+          3,
+          48
+        ],
+        "mobility_domain": "",
+        "rates": [
+          130,
+          132,
+          139
+        ],
+        "rm_enabled": false,
+        "vendor_ouis": [],
+        "vht_capabilities": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "fingerprint": 12953487867794309632,
+      "frequencies_mhz": [
+        2412
+      ],
+      "hidden": false,
+      "mobility_domain": "",
+      "pmf_capable": false,
+      "pmf_required": false,
+      "rssi_max": -55,
+      "rssi_min": -55,
+      "security": "WPA2",
+      "ssid": "Corp-Staff",
+      "vendor_ouis": []
+    },
+    {
+      "beacons": 6,
+      "bssid": "aa:bb:cc:dd:ee:01",
+      "channels": [
+        1
+      ],
+      "clock": {
+        "intercept_us": 0.0,
+        "samples": 0,
+        "slope_us_per_second": 0.0
+      },
+      "features": {
+        "beacon_interval": 100,
+        "bss_load_present": false,
+        "capabilities": 1041,
+        "channel_switch_present": false,
+        "ds_channel": 1,
+        "he_capabilities": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "ht_capabilities": [
+          0,
+          0
+        ],
+        "ie_ids": [
+          0,
+          1,
+          3,
+          48
+        ],
+        "mobility_domain": "",
+        "rates": [
+          130,
+          132,
+          139
+        ],
+        "rm_enabled": false,
+        "vendor_ouis": [],
+        "vht_capabilities": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "fingerprint": 12953487867794309632,
+      "frequencies_mhz": [
+        2412
+      ],
+      "hidden": false,
+      "mobility_domain": "",
+      "pmf_capable": false,
+      "pmf_required": false,
+      "rssi_max": -58,
+      "rssi_min": -58,
+      "security": "WPA2",
+      "ssid": "Corp-Guest",
+      "vendor_ouis": []
+    }
+  ],
+  "generated_at": "2026-01-01T00:00:00.000Z",
+  "schema_version": "1.0"
+}

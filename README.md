@@ -13,7 +13,7 @@
 
 - Repository: <https://github.com/dolukadehiterstut/notEvilWifianymore.git>
 - Binary / CLI: `notevilwifianymore`
-- Version: `0.1.0` (feature phase 2C; delivery phase 3A)
+- Version: `0.1.0` (feature phase 2C; delivery phase 3A; validation phase 3C)
 - Language: C++17
 - Alert schema: `1.0`
 - History schema: `1`
@@ -39,6 +39,7 @@
 - [Alerts and JSONL output](#alerts-and-jsonl-output)
 - [Alert history and query](#alert-history-and-query)
 - [Scenario generator](#scenario-generator)
+- [Validation suite](#validation-suite)
 - [Detection rules](#detection-rules)
 - [Architecture for geeks](#architecture-for-geeks)
 - [Parser coverage](#parser-coverage)
@@ -68,6 +69,7 @@
 - Score per-AP trust from passive observations and explain each score inside the alert.
 - Optionally retain a small, bounded pcap evidence ring and reference an artefact from an alert.
 - Optionally persist emitted alerts to a local SQLite history database and query/export them later.
+- Benchmark benign captures and run golden regression suites entirely offline, including multi-adapter captures merged by timestamp.
 - Reload detector, alert, privacy, rule, and evidence settings on `SIGHUP` after validating them.
 - Optionally drop root privileges after opening capture and channel-control handles.
 - Optionally install a restrictive `libseccomp` syscall sandbox after all privileged setup is complete.
@@ -91,7 +93,7 @@ An evil-twin or deauth detector must observe frames; it does not need to transmi
 This README is deliberately layered so you only read what you need.
 
 - **Just want to use it?** Read [Start here: the 60-second version](#start-here-the-60-second-version), [Quick start for standard users](#quick-start-for-standard-users), [Detection rules](#detection-rules), [What to do when an alert fires](#what-to-do-when-an-alert-fires), and [Troubleshooting](#troubleshooting). You do not need to know C++.
-- **Want to understand or extend it?** Read [Architecture for geeks](#architecture-for-geeks), [Parser coverage](#parser-coverage), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/SCHEMA.md`](docs/SCHEMA.md), and [CONTRIBUTING.md](CONTRIBUTING.md).
+- **Want to understand or extend it?** Read [Architecture for geeks](#architecture-for-geeks), [Parser coverage](#parser-coverage), [Validation suite](#validation-suite), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/SCHEMA.md`](docs/SCHEMA.md), and [CONTRIBUTING.md](CONTRIBUTING.md).
 - **Evaluating it for deployment?** Read [Status](#status), [Privacy and data handling](#privacy-and-data-handling), [Sandbox](#sandbox), [Operations / service example](#operations--service-example), and [SECURITY.md](SECURITY.md).
 
 Every path has the same non-negotiable rule: the process listens only. It never sends a frame.
@@ -120,7 +122,7 @@ There is no cloud service, account, external reputation lookup, or outbound netw
 
 ## Status
 
-Phase 3B extends the passive Phase 1/2A/2B/2C/3A core with deterministic offline scenario generation. Runtime capture and detection behavior is unchanged from Phase 2C:
+Phase 3C extends the passive Phase 1/2A/2B/2C/3A/3B core with offline detection validation: benign false-positive benchmarks, multi-adapter capture merging, and golden regression suites. Runtime capture and detection behavior is unchanged from Phase 2C:
 
 | Area | Included now |
 |---|---|
@@ -139,11 +141,12 @@ Phase 3B extends the passive Phase 1/2A/2B/2C/3A core with deterministic offline
 | Configuration | Auto-discovery, CLI > env > YAML precedence, per-mode validation, validated `SIGHUP` reload |
 | Output | Console view (stderr with JSONL stdout) + JSON Lines file/stdout + SQLite query/export |
 | Scenario generation | Ten fixed offline captures with generated baseline and manifest; deterministic from `--start-us` |
-| CLI | `learn`, `monitor`, `replay`, `baseline-diff`, `query`, `scenario`, `--db`, `--history`, `--history-max-rows`, `--sandbox`, `--dry-run`, `--json-log`, `--raw-macs`, `--min-severity`, `--rules`, `--evidence` |
-| Delivery | GitHub Actions CI matrix, sanitizers, coverage, sandboxed CLI smoke checks, scenario generation/replay smoke check, tag-driven releases |
+| Validation | Benign false-positive benchmarks, timestamp-merged multi-adapter captures, golden JSONL regression cases, and suite manifest schema `1` |
+| CLI | `learn`, `monitor`, `replay`, `baseline-diff`, `query`, `scenario`, `benchmark`, `regression`, `--db`, `--history`, `--history-max-rows`, `--sandbox`, `--dry-run`, `--json-log`, `--raw-macs`, `--min-severity`, `--rules`, `--evidence` |
+| Delivery | GitHub Actions CI matrix, sanitizers, coverage, sandboxed CLI smoke checks, scenario generation/replay check, validation smoke check, tag-driven releases |
 | Policies | `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, issue and PR templates |
 | Docs | `docs/ARCHITECTURE.md`, `docs/SCHEMA.md`, `docs/RELEASING.md`, `config/rules.example.yaml`, `CHANGELOG.md` |
-| Tests | GoogleTest suite (85 tests), real pcap golden replay, and generated scenario replay checks |
+| Tests | GoogleTest suite (94 tests), real pcap golden replay, generated scenario replay checks, and validation suite golden checks |
 
 Not included yet: dashboard and packaging.
 
@@ -364,12 +367,14 @@ Available subcommands:
 | `baseline-diff` | Compare two baseline JSON files |
 | `query` | Query or export alerts from the SQLite history database |
 | `scenario` | Generate deterministic offline pcap scenarios for testing and documentation |
+| `benchmark` | Measure alerts from benign offline captures against an alert budget |
+| `regression` | Run an offline suite of golden alert and rule-count regression cases |
 
 `--version` works anywhere. `--help-all` shows help for every subcommand.
 
 ### Common options
 
-These are accepted by `learn`, `monitor`, `replay`, `baseline-diff`, and `query`. `scenario` is a standalone file-writing mode: it does not use the runtime configuration, interfaces, or sandbox options below, but it does accept the verbosity flags; see [Scenario generator](#scenario-generator).
+These are accepted by `learn`, `monitor`, `replay`, `baseline-diff`, and `query`. `scenario`, `benchmark`, and `regression` are standalone file-only modes: they do not use the runtime configuration, interfaces, or sandbox options below, but they do accept the verbosity flags; see [Scenario generator](#scenario-generator) and [Validation suite](#validation-suite).
 
 | Option | Meaning |
 |---|---|
@@ -420,12 +425,19 @@ These are accepted by `learn`, `monitor`, `replay`, `baseline-diff`, and `query`
 | `scenario` | `--output-dir DIR` | Directory for the generated pcap, baseline, and manifest. Required. |
 | `scenario` | `--start-us N` | Timestamp of the first packet in microseconds. Default 1000000. |
 | `scenario` | `-v, --verbose` / `-q, --quiet` | Adjust log verbosity; `--verbose` is repeatable. |
+| `benchmark` | `-b, --baseline PATH` | Baseline JSON used by the benchmark. Required. |
+| `benchmark` | `-r, --read PATH` | Offline capture to replay; repeatable. Required. |
+| `benchmark` | `--interface NAME` | Logical adapter name for one `--read` capture; repeatable, at most one per capture. Defaults to `adapter-N`. |
+| `benchmark` | `--max-alerts N` | Maximum emitted alerts allowed before the benchmark fails. Default `0`. |
+| `benchmark` | `--client-salt SALT` | Privacy salt for client pseudonyms. Default `newa-validation`. |
+| `regression` | `-s, --suite PATH` | Validation suite JSON manifest. Required. |
+| `benchmark`, `regression` | `-v, --verbose` / `-q, --quiet` | Adjust log verbosity; `--verbose` is repeatable. |
 
 `--json` and `--count` cannot be combined. Query results are ordered newest first by timestamp and alert ID.
 
 Replay supports radiotap link type `127` and raw 802.11 link type `105`. Packets larger than 4096 bytes are skipped.
 
-`replay` does not require `-i/--interface`; validation uses a temporary `offline-replay` interface name internally.
+`replay` does not require `-i/--interface`; validation uses a temporary `offline-replay` interface name internally. `benchmark` and `regression` never open a radio or live pcap handle; they read capture files only and skip config discovery, sandbox setup, signal handlers, and the live banner.
 
 ### Examples
 
@@ -478,6 +490,18 @@ Generate a deterministic mixed-attack capture:
 ./build/Release/notevilwifianymore scenario --list
 ./build/Release/notevilwifianymore scenario \
   --name mixed --output-dir /tmp/newa-scenario --start-us 2000000
+```
+
+Benchmark a benign capture and run the checked-in regression suite:
+
+```bash
+./build/Release/notevilwifianymore benchmark \
+  --baseline tests/fixtures/office-baseline.json \
+  --read tests/fixtures/benign-office.pcap \
+  --max-alerts 0
+
+./build/Release/notevilwifianymore regression \
+  --suite tests/fixtures/validation-suite.json
 ```
 
 ---
@@ -896,6 +920,62 @@ The `benign` scenario should emit no alerts; `mixed` should emit alerts for ever
 
 ---
 
+## Validation suite
+
+Phase 3C adds two file-only commands for validating detection quality without touching the radio:
+
+- `benchmark` replays one or more benign captures against a baseline and reports the alert rate against a configured budget. It is useful for measuring false positives after a parser, threshold, or detector change.
+- `regression` replays every case in a JSON manifest and checks alert counts, per-rule counts, and exact golden alert JSONL output. It is useful for proving that known attack patterns still fire.
+
+Both commands read classic pcap or pcapng files with link type `127` (radiotap) or `105` (raw 802.11). They skip config discovery/validation, sandbox preparation, signal handlers, and the live banner. JSON results go to stdout; the human summary and failures go to stderr. Exit status is `0` only when all budgets and expectations pass.
+
+```bash
+# Benign office capture: expected zero alerts.
+./build/Release/notevilwifianymore benchmark \
+  --baseline tests/fixtures/office-baseline.json \
+  --read tests/fixtures/benign-office.pcap \
+  --interface office-main \
+  --max-alerts 0
+
+# Two captures treated as two logical adapters, merged by timestamp.
+./build/Release/notevilwifianymore benchmark \
+  --baseline tests/fixtures/office-baseline.json \
+  --read tests/fixtures/multi-adapter-west.pcap \
+  --read tests/fixtures/multi-adapter-east.pcap \
+  --interface office-west \
+  --interface office-east \
+  --max-alerts 30
+
+# Full golden regression suite.
+./build/Release/notevilwifianymore regression \
+  --suite tests/fixtures/validation-suite.json
+```
+
+Multi-adapter validation is an offline model of a field deployment: each capture gets a logical `interface_name`, and packets from all captures are stably sorted by timestamp, then input index, then per-capture sequence number before reaching the normal parser and `Pipeline`. The result exposes `frames_by_interface`, but no radio, `pcap_open_live()`, or nl80211 handle is opened. The same baseline and client salt are used for every case so alert IDs and pseudonyms remain reproducible.
+
+The committed fixtures under `tests/fixtures/` are deterministic, synthetic “real-world-shaped” captures generated by `tests/fixtures/generate_validation_fixtures.py`:
+
+| Fixture | Purpose |
+|---|---|
+| `benign-office.pcap` + `office-baseline.json` | 24 known-AP frames with no expected alerts |
+| `multi-adapter-west.pcap` + `multi-adapter-east.pcap` | Interleaved two-adapter field-style capture (9 + 11 frames) |
+| `sample.pcap` + `baseline.json` | Existing 67-frame attack capture covering all 13 rules |
+| `validation-suite.json` | Manifest tying baselines, captures, expectations, and golden files together |
+| `*-alerts.jsonl` | Exact expected alert records for each suite case |
+
+See [docs/SCHEMA.md](docs/SCHEMA.md#validation-suite-manifest-schema-1) for the manifest fields and result JSON shapes. Manifest paths are resolved relative to the manifest directory. `expect.max_alerts` caps total alerts; `expect.rules` may give an exact integer or `min`/`max` bounds per rule; `expected_alerts` is compared line by line with the current `Alert::to_json_line()` output.
+
+Operators may point a suite at their own redacted captures. Prefer synthetic or sanitized fixtures for committed tests: remove credentials and payload-bearing data, replace raw client identifiers, use a non-production salt, and never commit sensitive captures. A benign benchmark budget should reflect the local environment rather than being copied blindly from the example.
+
+If a detection change intentionally alters golden alerts, refresh only the validation golden files and review the diff:
+
+```bash
+NEWA_UPDATE_VALIDATION_GOLDEN=1 ./build/Release/newa_tests \
+  --gtest_filter='ValidationSuiteTest.RunsAllCasesAgainstGoldenAlerts'
+```
+
+---
+
 ## Detection rules
 
 ### Evil-twin / spoofing rules
@@ -1029,7 +1109,17 @@ alerts:
   rule_cooldown_ms: 5000
 ```
 
-Then validate with `--dry-run` and a `replay` of representative traffic. See [rule overrides](#rule-overrides) for per-rule controls.
+Then validate with `--dry-run` and a `replay` of representative traffic. See [rule overrides](#rule-overrides) for per-rule controls. For repeatable checks, run the offline validation commands from [Validation suite](#validation-suite):
+
+```bash
+./build/Release/notevilwifianymore benchmark \
+  --baseline /path/to/benign-baseline.json \
+  --read /path/to/redacted-benign-capture.pcap \
+  --max-alerts 0
+
+./build/Release/notevilwifianymore regression \
+  --suite /path/to/redacted-validation-suite.json
+```
 
 ### Keep stdout machine-readable
 
@@ -1039,7 +1129,7 @@ Then validate with `--dry-run` and a `replay` of representative traffic. See [ru
   2> /var/log/notevilwifianymore/monitor.log
 ```
 
-JSON Lines go to stdout; banners, human output, and logs go to stderr. A file destination can also be set with `json_log:` or `NEWA_JSON_LOG`.
+JSON Lines go to stdout; banners, human output, and logs go to stderr. A file destination can also be set with `json_log:` or `NEWA_JSON_LOG`. `benchmark` and `regression` follow the same split: machine-readable result JSON on stdout, summaries and failures on stderr.
 
 ### Back up state
 
@@ -1148,7 +1238,9 @@ Everything is a stream of observed bytes: capture threads read frames, parsers t
 | `src/db/` | SQLite history writes and read-only query/export |
 | `src/output/` | Human console rendering and JSON Lines |
 | `src/app/` | CLI parsing, configuration precedence, pipeline orchestration |
-| `tests/` | GoogleTest suite, golden fixtures, and the sample pcap |
+| `src/scenario/` | Deterministic offline capture, baseline, and manifest generation |
+| `src/validation/` | Offline capture merging, false-positive benchmarks, and regression suites |
+| `tests/` | GoogleTest suite, golden fixtures, fixture generators, and the sample pcap |
 | `docs/` | Architecture, schema, and release/CI procedures |
 
 ### Lifecycle of one captured frame
@@ -1168,7 +1260,7 @@ Everything is a stream of observed bytes: capture threads read frames, parsers t
 
 `replay` uses the same parsing and detection pipeline as live monitoring but reads a pcap/pcapng file instead of a radio. It accepts link types `127` (radiotap) and `105` (raw 802.11), skips frames larger than 4096 bytes, and does not require `-i`. This is why the golden fixtures can assert exact parser output and exact alert output for `tests/fixtures/sample.pcap`.
 
-Determinism is bounded: timestamps in alerts come from the capture metadata or replay clock, IDs include a timestamp-derived component, and detector state depends on frame order. Replaying the same capture with the same baseline and configuration is therefore reproducible; live runs depend on which frames your adapter happens to hear.
+Determinism is bounded: timestamps in alerts come from the capture metadata or replay clock, IDs include a timestamp-derived component, and detector state depends on frame order. Replaying the same capture with the same baseline and configuration is therefore reproducible; live runs depend on which frames your adapter happens to hear. `benchmark` and `regression` use the same rule: multiple offline captures are merged by a deterministic sort, and the suite's client salt fixes pseudonymization.
 
 ### Alert policy in detail
 
@@ -1191,6 +1283,8 @@ Counters for generated, emitted, deduplicated, cooled-down, rate-limited, severi
 | Alert JSON line | `1.0` | Versioned alert fields, including `trust_score` and `evidence_ref` |
 | Baseline JSON | `1.0` | Learned APs, frequencies, security, fingerprints, RSSI range, TSF clock data |
 | SQLite history | `1` | Only the already-defined alert fields, with metadata recording both schema versions |
+| Scenario manifest | `1` | Generated scenario artefacts and target rules |
+| Validation suite manifest | `1` | Offline cases, capture paths, expectations, and golden alert files |
 | Evidence pcap | classic pcap | Original captured bytes, written only when explicitly enabled |
 
 See [`docs/SCHEMA.md`](docs/SCHEMA.md) for exact field layouts and invariants.
@@ -1220,6 +1314,7 @@ Observed frames are untrusted input. The parsers are defensive, limits are valid
 - **New parsed field:** extend the relevant parser in `src/parse/`, include it in the fingerprint or frame event only if it is observable and privacy-safe, and extend parser tests.
 - **New output:** implement the output/sink interface, preserve JSONL stdout cleanliness, and test both human and machine routing.
 - **New config key:** add it to YAML loading, environment overrides, CLI precedence, mode validation, documentation, and reload behavior explicitly.
+- **Validation case:** add or regenerate deterministic offline captures, update `tests/fixtures/validation-suite.json`, refresh golden alerts with `NEWA_UPDATE_VALIDATION_GOLDEN=1`, and extend the validation smoke check. Never use live capture or radio state as a test input.
 - **Delivery change:** update the workflow, `docs/RELEASING.md`, and `CHANGELOG.md`; keep the passive-only CI smoke checks intact.
 
 ### Build and delivery map
@@ -1322,7 +1417,7 @@ Run the full suite:
 ctest --test-dir build/Release --output-on-failure
 ```
 
-Expected result in the verified build: **85/85 tests passed**.
+Expected result in the verified build: **94/94 tests passed**.
 
 CI runs the same suite on GCC/Clang Debug/Release builds, then runs ASan, UBSan, TSan, coverage, and sandboxed CLI smoke-check jobs. See [docs/RELEASING.md](docs/RELEASING.md#ci-workflow) for details.
 
@@ -1340,6 +1435,15 @@ NEWA_UPDATE_GOLDEN=1 ./build/Release/newa_tests \
 
 Review the diff before committing it; do not update the golden file just to make a failing test pass. The Phase 2A golden alert refresh is intentional: client `src`/`dst` values are salted pseudonyms, `trust_score` is populated, and `evidence_ref` remains empty because the golden replay does not enable an evidence ring.
 
+Phase 3C adds three validation golden files under `tests/fixtures/`. Refresh them intentionally after a detector change with:
+
+```bash
+NEWA_UPDATE_VALIDATION_GOLDEN=1 ./build/Release/newa_tests \
+  --gtest_filter='ValidationSuiteTest.RunsAllCasesAgainstGoldenAlerts'
+```
+
+`tests/fixtures/generate_validation_fixtures.py` regenerates the deterministic validation captures, office baseline, and suite manifest. It leaves golden JSONL files for the C++ test to refresh so alert IDs and exact JSON lines always come from the current detector output.
+
 Smoke checks:
 
 ```bash
@@ -1349,6 +1453,11 @@ Smoke checks:
 ./build/Release/notevilwifianymore query --db /tmp/alerts.sqlite --json
 ./build/Release/notevilwifianymore scenario --list
 ./build/Release/notevilwifianymore scenario --name benign --output-dir /tmp/newa-smoke
+./build/Release/notevilwifianymore benchmark \
+  --baseline tests/fixtures/office-baseline.json \
+  --read tests/fixtures/benign-office.pcap --max-alerts 0
+./build/Release/notevilwifianymore regression \
+  --suite tests/fixtures/validation-suite.json
 ```
 
 Expected version output:
@@ -1357,7 +1466,7 @@ Expected version output:
 notEvilWifianymore 0.1.0 (passive 802.11 WIDS)
 ```
 
-The test suite covers radiotap alignment and extended bitmaps, 802.11 header/fixed-body parsing, IE/security fingerprinting (including real big-endian RSN AKM selectors), all 13 detectors, baseline save/load/indexing/clock estimation, alert dedup/cooldown/rate limiting, YAML/environment/CLI precedence, rule overrides, case-insensitive severities, privacy pseudonyms, explainable trust scoring, bounded evidence pcap artefacts, stderr console routing, mode-specific validation, SQLite insert/query/count/prune, read-only and schema-error handling, bounded sinks, history config/CLI options, sandbox config/CLI options, opt-in enforcement in a child process, an end-to-end pcap golden replay, deterministic scenario generation, generated baseline/manifest validation, benign zero-alert replay, and mixed-scenario replay across all documented rules.
+The test suite covers radiotap alignment and extended bitmaps, 802.11 header/fixed-body parsing, IE/security fingerprinting (including real big-endian RSN AKM selectors), all 13 detectors, baseline save/load/indexing/clock estimation, alert dedup/cooldown/rate limiting, YAML/environment/CLI precedence, rule overrides, case-insensitive severities, privacy pseudonyms, explainable trust scoring, bounded evidence pcap artefacts, stderr console routing, mode-specific validation, SQLite insert/query/count/prune, read-only and schema-error handling, bounded sinks, history config/CLI options, sandbox config/CLI options, opt-in enforcement in a child process, an end-to-end pcap golden replay, deterministic scenario generation, generated baseline/manifest validation, benign zero-alert replay, mixed-scenario replay across all documented rules, offline benchmark budgets, timestamp-merged multi-adapter replay, validation suite schema rejection, and exact golden validation alerts including drift detection.
 
 ---
 
@@ -1418,6 +1527,10 @@ capsh --print | grep -E 'cap_net_(raw|admin)'
 
 **Does replay support pcapng?** Yes. `replay` supports classic pcap and pcapng files with radiotap or raw 802.11 link types.
 
+**Do `benchmark` and `regression` open a radio?** No. They read capture files only. Multiple `-r/--read` captures are merged by timestamp to model multiple adapters; no live pcap handle, interface, or channel control is used.
+
+**Can I use my own captures for validation?** Yes, preferably redacted. Point a suite manifest at your own offline captures and use a non-production salt. Do not commit raw client identifiers, credentials, or payload-bearing captures; see [Validation suite](#validation-suite).
+
 **Can I monitor multiple adapters?** Yes. Repeat `-i`, or list several `interfaces:` in YAML. Each interface gets its own capture ring and optional evidence ring.
 
 **Is there a dashboard or SIEM connector?** Not yet. Current outputs are console, JSON Lines, and local SQLite. Future work is file-first and remains passive.
@@ -1447,6 +1560,9 @@ capsh --print | grep -E 'cap_net_(raw|admin)'
 | TSF | Timing synchronisation information in beacons; its slope helps detect clock mismatches. |
 | pcap / pcapng | Standard capture-file formats that `replay` can read and evidence can write. |
 | JSONL | JSON Lines: one complete JSON object per line, suitable for logs and pipelines. |
+| False-positive benchmark | An offline replay of benign captures that measures alerts against an allowed budget. |
+| Validation suite | A manifest of offline captures, baselines, expectations, and golden alert files. |
+| Multi-adapter merge | Deterministic timestamp ordering of several capture files to test multi-radio analysis without opening radios. |
 | SQLite history | An optional local database of emitted alerts; it stores no payloads or credentials. |
 | Seccomp | A Linux syscall filter used here as an opt-in, fixed allowlist after privileged setup. |
 | Severity | Operator priority of an alert: `INFO`, `LOW`, `MEDIUM`, `HIGH`, or `CRITICAL`. |
@@ -1459,9 +1575,9 @@ capsh --print | grep -E 'cap_net_(raw|admin)'
 
 ## Roadmap
 
-Phase 3B adds the deterministic offline scenario generator and expands CI smoke checks without changing the passive detection core. Later phases are expected to add:
+Phase 3C adds offline false-positive benchmarks, multi-adapter capture merging, and golden regression suites without changing the passive detection core. Later phases are expected to add:
 
-- Larger golden regression captures and additional scenario variants.
+- Additional operator-supplied, redacted regression captures and scenario variants.
 - Web dashboard / SIEM adapter.
 - Packaging for common distributions and service units/man pages.
 
@@ -1480,6 +1596,7 @@ Non-goals remain constant: no TX, no injection, no credential recovery, no offen
 | Alert ID prefix | `newa-` |
 | Alert schema version | `1.0` |
 | Baseline schema version | `1.0` |
+| Validation suite manifest schema | `1` |
 
 Keeping these names consistent makes logs, dashboards, packages, and detector IDs easy to correlate.
 

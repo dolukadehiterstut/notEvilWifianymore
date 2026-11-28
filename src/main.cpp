@@ -32,6 +32,7 @@
 #include "newa/output/jsonl.hpp"
 #include "newa/parse/frame.hpp"
 #include "newa/scenario/scenario.hpp"
+#include "newa/validation/validation.hpp"
 
 namespace {
 
@@ -594,6 +595,60 @@ int run_query(const newa::CliOptions& options) {
   return 0;
 }
 
+int run_benchmark(const newa::CliOptions& options) {
+  std::vector<newa::validation::CaptureInput> captures;
+  captures.reserve(options.validation_captures.size());
+  for (std::size_t i = 0U; i < options.validation_captures.size(); ++i) {
+    newa::validation::CaptureInput capture;
+    capture.path = options.validation_captures[i];
+    capture.interface_name = i < options.validation_interfaces.size()
+                                 ? options.validation_interfaces[i]
+                                 : "adapter-" + std::to_string(i);
+    captures.push_back(std::move(capture));
+  }
+
+  newa::validation::BenchmarkOptions benchmark;
+  benchmark.captures = std::move(captures);
+  benchmark.baseline_path = options.validation_baseline;
+  benchmark.client_salt = options.validation_client_salt;
+  benchmark.max_alerts = options.benchmark_max_alerts;
+
+  newa::validation::BenchmarkResult result;
+  std::string error;
+  if (!newa::validation::run_false_positive_benchmark(benchmark, result, &error)) {
+    std::cerr << "notevilwifianymore: benchmark failed: " << error << '\n';
+    return 1;
+  }
+  std::cout << newa::validation::to_json(result);
+  std::cerr << "False-positive benchmark: " << result.frames << " frames, " << result.alerts
+            << " alerts (" << result.alerts_per_1000_frames << " per 1000 frames), "
+            << (result.passed ? "PASS" : "FAIL") << '\n';
+  return result.passed ? 0 : 1;
+}
+
+int run_regression(const newa::CliOptions& options) {
+  newa::validation::ValidationSuite suite;
+  std::string error;
+  if (!newa::validation::load_suite(options.regression_suite, suite, &error)) {
+    std::cerr << "notevilwifianymore: invalid validation suite: " << error << '\n';
+    return 1;
+  }
+  newa::validation::SuiteResult result;
+  if (!newa::validation::run_suite(suite, result, &error)) {
+    std::cerr << "notevilwifianymore: regression failed: " << error << '\n';
+    return 1;
+  }
+  std::cout << newa::validation::to_json(result);
+  for (const newa::validation::CaseResult& item : result.cases) {
+    for (const std::string& failure : item.failures) {
+      std::cerr << "  " << item.name << ": " << failure << '\n';
+    }
+  }
+  std::cerr << "Regression suite: " << result.passed_cases << " passed, "
+            << result.failed_cases << " failed\n";
+  return result.passed() ? 0 : 1;
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -619,10 +674,16 @@ int main(int argc, char* argv[]) {
   newa::Log::initialize(log_config);
 
   try {
-    // Scenario generation is a file-writing mode. It must not inherit config
-    // discovery, sandbox setup, signal handlers, or the live-capture banner.
+    // Scenario, benchmark and regression are file-only modes. They must not
+    // inherit config discovery, sandbox setup, signal handlers, or the banner.
     if (options.mode == newa::CliOptions::Mode::Scenario) {
       return run_scenario(options);
+    }
+    if (options.mode == newa::CliOptions::Mode::Benchmark) {
+      return run_benchmark(options);
+    }
+    if (options.mode == newa::CliOptions::Mode::Regression) {
+      return run_regression(options);
     }
 
     if (!options.config_source.empty()) {
@@ -668,6 +729,10 @@ int main(int argc, char* argv[]) {
         return run_query(options);
       case newa::CliOptions::Mode::Scenario:
         return run_scenario(options);
+      case newa::CliOptions::Mode::Benchmark:
+        return run_benchmark(options);
+      case newa::CliOptions::Mode::Regression:
+        return run_regression(options);
     }
   } catch (const std::exception& exception) {
     newa::log_error("fatal: {}", exception.what());

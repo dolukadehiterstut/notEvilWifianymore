@@ -15,5 +15,6 @@ compile_commands.json
 .vscode/
 .idea/
 coverage/
+__pycache__/
 *.profraw
 *.profdata

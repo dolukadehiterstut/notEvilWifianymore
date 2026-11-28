@@ -165,7 +165,8 @@ bool load_effective_config(const CliOptions& options, Config& config, std::strin
 
 std::vector<std::string> validate_for_mode(CliOptions::Mode mode, const Config& config) {
   if (mode == CliOptions::Mode::BaselineDiff || mode == CliOptions::Mode::Query ||
-      mode == CliOptions::Mode::Scenario) {
+      mode == CliOptions::Mode::Scenario || mode == CliOptions::Mode::Benchmark ||
+      mode == CliOptions::Mode::Regression) {
     return {};
   }
   if (mode == CliOptions::Mode::Replay) {
@@ -196,6 +197,9 @@ bool parse_cli(int argc, char* argv[], CliOptions& options, std::string& error) 
   auto* query = app.add_subcommand("query", "Query or export SQLite alert history");
   auto* scenario =
       app.add_subcommand("scenario", "Generate deterministic offline PCAP scenarios");
+  auto* benchmark = app.add_subcommand(
+      "benchmark", "Offline false-positive benchmark for benign captures");
+  auto* regression = app.add_subcommand("regression", "Run an offline validation suite");
 
   auto add_common = [&](CLI::App* command) {
     command->add_option("-i,--interface", options.interfaces,
@@ -274,6 +278,29 @@ bool parse_cli(int argc, char* argv[], CliOptions& options, std::string& error) 
                      "Increase log verbosity (repeatable)");
   scenario->add_flag("-q,--quiet", options.quiet, "Reduce log verbosity");
 
+  benchmark->add_option("-b,--baseline", options.validation_baseline,
+                        "Baseline JSON used by the benchmark")
+      ->required();
+  benchmark->add_option("-r,--read", options.validation_captures,
+                        "Offline capture to replay (repeatable)")
+      ->required();
+  benchmark->add_option("--interface", options.validation_interfaces,
+                        "Logical adapter name for each capture (repeatable)");
+  benchmark->add_option("--max-alerts", options.benchmark_max_alerts,
+                        "Maximum emitted alerts allowed (default 0)");
+  benchmark->add_option("--client-salt", options.validation_client_salt,
+                        "Pseudonymization salt (default newa-validation)");
+  benchmark->add_flag("-v,--verbose", options.verbose_count,
+                      "Increase log verbosity (repeatable)");
+  benchmark->add_flag("-q,--quiet", options.quiet, "Reduce log verbosity");
+
+  regression->add_option("-s,--suite", options.regression_suite,
+                         "Validation suite JSON manifest")
+      ->required();
+  regression->add_flag("-v,--verbose", options.verbose_count,
+                       "Increase log verbosity (repeatable)");
+  regression->add_flag("-q,--quiet", options.quiet, "Reduce log verbosity");
+
   try {
     app.parse(argc, argv);
   } catch (const CLI::ParseError& parse_error) {
@@ -297,6 +324,10 @@ bool parse_cli(int argc, char* argv[], CliOptions& options, std::string& error) 
     options.mode = CliOptions::Mode::Query;
   } else if (scenario->parsed()) {
     options.mode = CliOptions::Mode::Scenario;
+  } else if (benchmark->parsed()) {
+    options.mode = CliOptions::Mode::Benchmark;
+  } else if (regression->parsed()) {
+    options.mode = CliOptions::Mode::Regression;
   } else if (monitor->parsed()) {
     options.mode = CliOptions::Mode::Monitor;
   }
@@ -324,6 +355,50 @@ bool parse_cli(int argc, char* argv[], CliOptions& options, std::string& error) 
     }
     if (options.scenario_output_dir.empty()) {
       error = "scenario requires --output-dir";
+      return false;
+    }
+    return true;
+  }
+  if (options.mode == CliOptions::Mode::Benchmark) {
+    // Validation is offline-only: no config discovery, interface discovery,
+    // sandbox setup or live capture state is needed.
+    options.config = Config{};
+    options.config_source.clear();
+    if (options.validation_baseline.empty()) {
+      error = "benchmark requires --baseline";
+      return false;
+    }
+    if (options.validation_captures.empty()) {
+      error = "benchmark requires at least one --read capture";
+      return false;
+    }
+    if (options.validation_interfaces.size() > options.validation_captures.size()) {
+      error = "benchmark accepts at most one --interface per --read capture";
+      return false;
+    }
+    for (const std::string& capture : options.validation_captures) {
+      if (capture.empty()) {
+        error = "benchmark --read path cannot be empty";
+        return false;
+      }
+    }
+    for (const std::string& interface : options.validation_interfaces) {
+      if (interface.empty()) {
+        error = "benchmark --interface cannot be empty";
+        return false;
+      }
+    }
+    if (options.validation_client_salt.empty()) {
+      error = "benchmark --client-salt cannot be empty";
+      return false;
+    }
+    return true;
+  }
+  if (options.mode == CliOptions::Mode::Regression) {
+    options.config = Config{};
+    options.config_source.clear();
+    if (options.regression_suite.empty()) {
+      error = "regression requires --suite";
       return false;
     }
     return true;
