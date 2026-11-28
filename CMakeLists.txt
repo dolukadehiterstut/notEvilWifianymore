@@ -105,6 +105,10 @@ set(NEWA_CORE_SOURCES
   src/core/log.cpp
   src/core/types.cpp
   src/core/privileges.cpp
+  src/parse/radiotap.cpp
+  src/parse/dot11.cpp
+  src/parse/ies.cpp
+  src/parse/frame.cpp
 )
 
 add_library(newa_core STATIC ${NEWA_CORE_SOURCES})
