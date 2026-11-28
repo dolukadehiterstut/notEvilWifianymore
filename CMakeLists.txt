@@ -112,6 +112,20 @@ set(NEWA_CORE_SOURCES
   src/capture/capture.cpp
   src/capture/channel_hopper.cpp
   src/baseline/baseline.cpp
+  src/detect/detector_registry.cpp
+  src/detect/et001.cpp
+  src/detect/et002.cpp
+  src/detect/et003.cpp
+  src/detect/et004.cpp
+  src/detect/et005.cpp
+  src/detect/et006.cpp
+  src/detect/et007.cpp
+  src/detect/et008.cpp
+  src/detect/da001.cpp
+  src/detect/da002.cpp
+  src/detect/da003.cpp
+  src/detect/da004.cpp
+  src/detect/da005.cpp
   src/alert/alert.cpp
   src/alert/alert_manager.cpp
 )
