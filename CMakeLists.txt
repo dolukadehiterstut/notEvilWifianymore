@@ -128,6 +128,8 @@ set(NEWA_CORE_SOURCES
   src/detect/da005.cpp
   src/alert/alert.cpp
   src/alert/alert_manager.cpp
+  src/output/console.cpp
+  src/output/jsonl.cpp
 )
 
 add_library(newa_core STATIC ${NEWA_CORE_SOURCES})
