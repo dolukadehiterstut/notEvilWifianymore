@@ -130,6 +130,9 @@ set(NEWA_CORE_SOURCES
   src/alert/alert_manager.cpp
   src/output/console.cpp
   src/output/jsonl.cpp
+  src/app/config.cpp
+  src/app/cli.cpp
+  src/app/pipeline.cpp
 )
 
 add_library(newa_core STATIC ${NEWA_CORE_SOURCES})
@@ -139,3 +142,9 @@ target_link_libraries(newa_core
          Threads::Threads PkgConfig::PCAP PkgConfig::NL3 PkgConfig::NLGENL)
 newa_warnings(newa_core)
 newa_sanitizers(newa_core)
+
+add_executable(notevilwifianymore src/main.cpp)
+set_target_properties(notevilwifianymore PROPERTIES OUTPUT_NAME notevilwifianymore)
+target_link_libraries(notevilwifianymore PRIVATE newa_core)
+newa_warnings(notevilwifianymore)
+newa_sanitizers(notevilwifianymore)

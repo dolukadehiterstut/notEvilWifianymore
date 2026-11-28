@@ -1,0 +1,40 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "newa/alert/alert_manager.hpp"
+#include "newa/detect/detector.hpp"
+
+namespace newa {
+
+struct Config {
+  std::vector<std::string> interfaces;
+  std::string baseline_path = "/etc/notevilwifianymore/baseline.json";
+  std::string database_path = "/var/lib/notevilwifianymore/history.sqlite";
+  std::string json_log_path;
+  std::string evidence_dir = "/var/lib/notevilwifianymore/evidence";
+  std::string log_file;
+  std::vector<std::string> learn_ssids;
+  std::string client_salt = "notevilwifianymore";
+
+  Band band = Band::Unknown;
+  std::vector<std::uint16_t> channels;
+  std::uint32_t dwell_ms = 250U;
+  bool adaptive_dwell = false;
+  bool lock_channel = false;
+
+  DetectorConfig detectors;
+  AlertPolicy alerts;
+
+  static Config defaults();
+  static Config load(const std::string& path, std::string* error);
+  std::vector<std::string> validate() const;
+  void apply_environment();
+};
+
+std::string env_string(std::string_view name, std::string fallback);
+
+}  // namespace newa
