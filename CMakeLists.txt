@@ -111,6 +111,7 @@ set(NEWA_CORE_SOURCES
   src/parse/frame.cpp
   src/capture/capture.cpp
   src/capture/channel_hopper.cpp
+  src/baseline/baseline.cpp
 )
 
 add_library(newa_core STATIC ${NEWA_CORE_SOURCES})
