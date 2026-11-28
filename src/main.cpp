@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <ostream>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -31,18 +32,32 @@
 namespace {
 
 std::atomic<bool> g_stop{false};
+std::atomic<bool> g_reload{false};
 
 void handle_signal(int) noexcept {
   g_stop.store(true, std::memory_order_relaxed);
 }
 
+void handle_reload(int) noexcept {
+  g_reload.store(true, std::memory_order_relaxed);
+}
+
 void install_signal_handlers() noexcept {
   std::signal(SIGINT, handle_signal);
   std::signal(SIGTERM, handle_signal);
+  std::signal(SIGHUP, handle_reload);
+}
+
+bool json_stdout(const newa::CliOptions& options) noexcept {
+  return options.config.json_log_path == "-";
+}
+
+std::ostream& human_stream(const newa::CliOptions& options) noexcept {
+  return json_stdout(options) ? std::cerr : std::cout;
 }
 
 void print_banner() {
-  std::cout
+  std::cerr
       << "\n"
       << "  _   _ _____ ____   ___  _   _ _____ _   _ _____ ____  _____ _   _\n"
       << " | \\ | | ____|  _ \\ / _ \\| \\ | | ____| \\ | |_   _|  _ \\| ____| \\ | |\n"
@@ -58,6 +73,14 @@ void print_banner() {
 newa::CaptureConfig to_capture_config(const newa::Config& config) {
   newa::CaptureConfig result;
   result.interfaces = config.interfaces;
+  return result;
+}
+
+newa::EvidenceConfig to_evidence_config(const newa::Config& config) {
+  newa::EvidenceConfig result = config.evidence;
+  if (!config.evidence_dir.empty()) {
+    result.directory = config.evidence_dir;
+  }
   return result;
 }
 
@@ -95,12 +118,34 @@ bool prepare_baseline_path(const std::string& path, const newa::PrivilegeTarget&
   }
   probe.close();
   if (target.enabled && ::chown(path.c_str(), static_cast<uid_t>(target.uid),
-                                static_cast<gid_t>(target.gid)) != 0) {
+                                 static_cast<gid_t>(target.gid)) != 0) {
     if (error != nullptr) {
       *error = "cannot chown baseline file for privilege drop";
     }
     return false;
   }
+  return true;
+}
+
+bool apply_reload(const newa::CliOptions& options, newa::Pipeline& pipeline,
+                  newa::Config& current_config) {
+  newa::Config refreshed;
+  std::string error;
+  std::string source;
+  if (!newa::load_effective_config(options, refreshed, error, source)) {
+    newa::log_error("configuration reload rejected: {}", error);
+    return false;
+  }
+  const auto validation = newa::validate_for_mode(options.mode, refreshed);
+  if (!validation.empty()) {
+    newa::log_error("configuration reload rejected: {}", validation.front());
+    return false;
+  }
+  pipeline.update_runtime(refreshed.detectors, refreshed.alerts, refreshed.rules,
+                          refreshed.client_salt, refreshed.privacy.raw_macs,
+                          to_evidence_config(refreshed));
+  current_config = std::move(refreshed);
+  newa::log_info("configuration reloaded from {}", source);
   return true;
 }
 
@@ -127,7 +172,7 @@ int run_learn(const newa::CliOptions& options) {
   capture.start();
 
   newa::BaselineLearner learner(config.learn_ssids);
-  auto console = std::make_shared<newa::ConsoleOutput>();
+  auto console = std::make_shared<newa::ConsoleOutput>(true, json_stdout(options));
   const auto deadline = std::chrono::steady_clock::now() +
                         std::chrono::minutes(options.learn_minutes);
   newa::RawPacket packet;
@@ -141,6 +186,7 @@ int run_learn(const newa::CliOptions& options) {
     meta.interface_index = packet.interface_index;
     meta.interface_name = packet.interface();
     meta.timestamp_us = packet.timestamp_us;
+    meta.link_type = packet.link_type;
     newa::Frame frame;
     if (!newa::parse_frame(newa::ByteView(packet.data.data(), packet.size), meta, frame,
                            &error)) {
@@ -160,7 +206,8 @@ int run_learn(const newa::CliOptions& options) {
     newa::log_error("cannot save baseline: {}", error);
     return 1;
   }
-  std::cout << learner.summary() << "\nBaseline written to " << config.baseline_path << '\n';
+  human_stream(options) << learner.summary() << "\nBaseline written to "
+                        << config.baseline_path << '\n';
   return 0;
 }
 
@@ -172,10 +219,12 @@ int run_monitor(const newa::CliOptions& options) {
     baseline = newa::Baseline{};
     baseline.generated_at = newa::iso8601(newa::now_ms());
   }
+  newa::Config current_config = options.config;
   newa::Pipeline pipeline(std::move(baseline), options.config.detectors,
-                          options.config.alerts, options.config.client_salt);
+                          options.config.alerts, options.config.client_salt,
+                          to_evidence_config(options.config), options.config.rules);
 
-  auto console = std::make_shared<newa::ConsoleOutput>();
+  auto console = std::make_shared<newa::ConsoleOutput>(true, json_stdout(options));
   pipeline.add_output(console);
   if (!options.config.json_log_path.empty()) {
     pipeline.add_output(newa::make_jsonl_output(options.config.json_log_path));
@@ -198,6 +247,9 @@ int run_monitor(const newa::CliOptions& options) {
   auto last_tick = std::chrono::steady_clock::now();
   newa::RawPacket packet;
   while (!g_stop.load(std::memory_order_relaxed)) {
+    if (g_reload.exchange(false, std::memory_order_relaxed)) {
+      apply_reload(options, pipeline, current_config);
+    }
     if (!capture.pop(packet)) {
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     } else {
@@ -205,15 +257,16 @@ int run_monitor(const newa::CliOptions& options) {
       meta.interface_index = packet.interface_index;
       meta.interface_name = packet.interface();
       meta.timestamp_us = packet.timestamp_us;
+      meta.link_type = packet.link_type;
       newa::Frame frame;
       std::string parse_error;
-      if (!newa::parse_frame(newa::ByteView(packet.data.data(), packet.size), meta, frame,
-                             &parse_error)) {
+      const newa::ByteView bytes(packet.data.data(), packet.size);
+      if (!newa::parse_frame(bytes, meta, frame, &parse_error)) {
         capture.note_malformed(packet.interface_index);
         continue;
       }
       capture.note_parsed(packet.interface_index);
-      pipeline.process(frame, meta.timestamp_us / 1000U);
+      pipeline.process(frame, meta.timestamp_us / 1000U, bytes);
     }
     const auto now = std::chrono::steady_clock::now();
     if (now >= last_tick + std::chrono::seconds(1)) {
@@ -240,9 +293,11 @@ int run_replay(const newa::CliOptions& options) {
     baseline = newa::Baseline{};
     baseline.generated_at = newa::iso8601(newa::now_ms());
   }
+  newa::Config current_config = options.config;
   newa::Pipeline pipeline(std::move(baseline), options.config.detectors,
-                          options.config.alerts, options.config.client_salt);
-  auto console = std::make_shared<newa::ConsoleOutput>();
+                          options.config.alerts, options.config.client_salt,
+                          to_evidence_config(options.config), options.config.rules);
+  auto console = std::make_shared<newa::ConsoleOutput>(true, json_stdout(options));
   pipeline.add_output(console);
   if (!options.config.json_log_path.empty()) {
     pipeline.add_output(newa::make_jsonl_output(options.config.json_log_path));
@@ -279,6 +334,7 @@ int run_replay(const newa::CliOptions& options) {
     meta.timestamp_us = static_cast<std::uint64_t>(header->ts.tv_sec) * 1000000ULL +
                         static_cast<std::uint64_t>(header->ts.tv_usec);
     meta.interface_name = options.replay_path;
+    meta.link_type = static_cast<std::uint16_t>(link_type);
     newa::Frame frame;
     std::string parse_error;
     const newa::ByteView bytes(data, header->caplen);
@@ -287,14 +343,14 @@ int run_replay(const newa::CliOptions& options) {
       continue;
     }
     ++frames;
-    pipeline.process(frame, meta.timestamp_us / 1000U);
+    pipeline.process(frame, meta.timestamp_us / 1000U, bytes);
     pipeline.tick(meta.timestamp_us / 1000U);
   }
   console->flush();
   const auto counters = pipeline.alerts().counters();
-  std::cout << "Replay complete: " << frames << " frames parsed, " << malformed
-            << " malformed, " << counters.emitted << " alerts emitted, "
-            << counters.deduplicated << " deduplicated\n";
+  human_stream(options) << "Replay complete: " << frames << " frames parsed, " << malformed
+                        << " malformed, " << counters.emitted << " alerts emitted, "
+                        << counters.deduplicated << " deduplicated\n";
   return 0;
 }
 
@@ -315,10 +371,11 @@ int run_baseline_diff(const newa::CliOptions& options) {
   std::size_t added = 0;
   std::size_t removed = 0;
   std::size_t changed = 0;
+  std::ostream& out = human_stream(options);
   for (const auto& ap : right.access_points) {
     const auto* before = left_view.find_ap(ap.bssid);
     if (before == nullptr) {
-      std::cout << "ADDED    " << newa::to_string(ap.bssid) << "  " << ap.ssid << '\n';
+      out << "ADDED    " << newa::to_string(ap.bssid) << "  " << ap.ssid << '\n';
       ++added;
       continue;
     }
@@ -326,20 +383,19 @@ int run_baseline_diff(const newa::CliOptions& options) {
                     before->security != ap.security || before->ssid != ap.ssid ||
                     before->frequencies_mhz != ap.frequencies_mhz;
     if (modified) {
-      std::cout << "CHANGED  " << newa::to_string(ap.bssid) << "  " << before->ssid
-                << " -> " << ap.ssid << "  " << before->security << " -> "
-                << ap.security << '\n';
+      out << "CHANGED  " << newa::to_string(ap.bssid) << "  " << before->ssid << " -> "
+          << ap.ssid << "  " << before->security << " -> " << ap.security << '\n';
       ++changed;
     }
   }
   for (const auto& ap : left.access_points) {
     if (right_view.find_ap(ap.bssid) == nullptr) {
-      std::cout << "REMOVED  " << newa::to_string(ap.bssid) << "  " << ap.ssid << '\n';
+      out << "REMOVED  " << newa::to_string(ap.bssid) << "  " << ap.ssid << '\n';
       ++removed;
     }
   }
-  std::cout << "baseline-diff: " << added << " added, " << removed << " removed, "
-            << changed << " changed\n";
+  out << "baseline-diff: " << added << " added, " << removed << " removed, " << changed
+      << " changed\n";
   return 0;
 }
 
@@ -356,6 +412,9 @@ int main(int argc, char* argv[]) {
     std::cout << error << '\n';
     return 0;
   }
+  if (options.help_requested) {
+    return 0;
+  }
 
   newa::LogConfig log_config;
   log_config.quiet = options.quiet;
@@ -363,14 +422,18 @@ int main(int argc, char* argv[]) {
   log_config.syslog = options.syslog;
   log_config.file = options.config.log_file;
   newa::Log::initialize(log_config);
+  if (!options.config_source.empty()) {
+    newa::log_info("configuration source: {}", options.config_source);
+  }
   install_signal_handlers();
 
   if (options.dry_run) {
-    const auto validation = options.config.validate();
+    const auto validation = newa::validate_for_mode(options.mode, options.config);
     if (validation.empty()) {
-      std::cout << "Configuration OK (interfaces: " << options.config.interfaces.size()
+      std::cerr << "Configuration OK (interfaces: " << options.config.interfaces.size()
                 << ", baseline: " << options.config.baseline_path
-                << ", dwell: " << options.config.dwell_ms << " ms)\n";
+                << ", dwell: " << options.config.dwell_ms
+                << " ms, source: " << options.config_source << ")\n";
       return 0;
     }
     for (const auto& item : validation) {

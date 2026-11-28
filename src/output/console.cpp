@@ -51,26 +51,30 @@ const char* severity_color(Severity severity) noexcept {
 
 const char* color_reset() noexcept { return "\033[0m"; }
 
-ConsoleOutput::ConsoleOutput(bool enable_color)
-    : color_(enable_color && stdout_is_terminal()) {}
+ConsoleOutput::ConsoleOutput(bool enable_color, bool use_stderr)
+    : color_(enable_color && !use_stderr && stdout_is_terminal()), use_stderr_(use_stderr) {}
+
+std::ostream& ConsoleOutput::stream() const noexcept {
+  return use_stderr_ ? std::cerr : std::cout;
+}
 
 void ConsoleOutput::on_alert(const Alert& alert) {
   std::lock_guard<std::mutex> guard(mutex_);
   ++alert_count_;
   const char* begin = color_ ? severity_color(alert.severity) : "";
   const char* end = color_ ? color_reset() : "";
-  std::cout << begin << '[' << to_string(alert.severity) << "] " << alert.rule << end
+  stream() << begin << '[' << to_string(alert.severity) << "] " << alert.rule << end
             << ' ' << iso8601(alert.timestamp_ms) << "  " << alert.explanation;
   if (!alert.bssid.empty()) {
-    std::cout << "  bssid=" << alert.bssid;
+    stream() << "  bssid=" << alert.bssid;
   }
   if (!alert.ssid.empty()) {
-    std::cout << "  ssid='" << truncate(alert.ssid, 32U) << "'";
+    stream() << "  ssid='" << truncate(alert.ssid, 32U) << "'";
   }
-  std::cout << "  conf=" << std::fixed << std::setprecision(2) << alert.confidence
+  stream() << "  conf=" << std::fixed << std::setprecision(2) << alert.confidence
             << '\n';
   if (color_) {
-    std::cout << color_reset();
+    stream() << color_reset();
   }
 }
 
@@ -95,21 +99,21 @@ void ConsoleOutput::on_frame(const Frame& frame) {
 
 void ConsoleOutput::on_stats(const std::vector<InterfaceStats>& stats) {
   const std::lock_guard<std::mutex> guard(mutex_);
-  std::cout << "Captured: ";
+  stream() << "Captured: ";
   for (std::size_t i = 0; i < stats.size(); ++i) {
     if (i != 0U) {
-      std::cout << "  ";
+      stream() << "  ";
     }
-    std::cout << stats[i].name << " seen=" << stats[i].counters.seen
+    stream() << stats[i].name << " seen=" << stats[i].counters.seen
               << " malformed=" << stats[i].counters.malformed
               << " drops=" << stats[i].ring_drops;
   }
-  std::cout << "  alerts=" << alert_count_ << '\n';
+  stream() << "  alerts=" << alert_count_ << '\n';
 }
 
 void ConsoleOutput::flush() {
   std::lock_guard<std::mutex> guard(mutex_);
-  std::cout.flush();
+  stream().flush();
 }
 
 void ConsoleOutput::render(std::uint64_t now_ms) {
@@ -126,17 +130,17 @@ void ConsoleOutput::render(std::uint64_t now_ms) {
   if (rows.size() > 15U) {
     rows.resize(15U);
   }
-  std::cout << "\n  BSSID       SSID                 CH  RSSI  FRAMES  LAST-SEEN\n";
-  std::cout << "  ----------------------------------------------------------------\n";
+  stream() << "\n  BSSID       SSID                 CH  RSSI  FRAMES  LAST-SEEN\n";
+  stream() << "  ----------------------------------------------------------------\n";
   for (const auto& [mac, row] : rows) {
     const std::uint64_t age = now_ms >= row.last_seen_ms ? now_ms - row.last_seen_ms : 0U;
-    std::cout << "  " << short_mac(mac) << "    " << std::left << std::setw(20)
+    stream() << "  " << short_mac(mac) << "    " << std::left << std::setw(20)
               << row.ssid << "  " << std::right << std::setw(2)
               << static_cast<unsigned int>(row.channel) << "  " << std::setw(4)
               << static_cast<int>(row.rssi_dbm) << "  " << std::setw(6) << row.frames
               << "  " << std::setw(5) << age / 1000U << "s\n";
   }
-  std::cout << '\n';
+  stream() << '\n';
 }
 
 }  // namespace newa

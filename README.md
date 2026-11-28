@@ -8,7 +8,7 @@
 
 - Repository: <https://github.com/dolukadehiterstut/notEvilWifianymore.git>
 - Binary / CLI: `notevilwifianymore`
-- Version: `0.1.0` (Phase 1)
+- Version: `0.1.0` (Phase 2A hardening)
 - Language: C++17
 - Alert schema: `1.0`
 - Default baseline path: `/etc/notevilwifianymore/baseline.json`
@@ -18,7 +18,7 @@
 ## Table of contents
 
 - [What this is (and is not)](#what-this-is-and-is-not)
-- [Phase 1 status](#phase-1-status)
+- [Status](#status)
 - [Quick start for standard users](#quick-start-for-standard-users)
 - [Build from source](#build-from-source)
 - [Command-line reference](#command-line-reference)
@@ -48,6 +48,9 @@
 - Learn a **baseline** of your own APs: BSSIDs, SSIDs, channels, security posture, beacon fingerprints, RSSI range, and TSF clock behaviour.
 - Detect evil twins, KARMA/MANA behaviour, beacon floods, BSSID cloning, and deauthentication/disassociation abuse.
 - Emit human-readable console alerts and versioned **JSON Lines** records.
+- Score per-AP trust from passive observations and explain each score inside the alert.
+- Optionally retain a small, bounded pcap evidence ring and reference an artefact from an alert.
+- Reload detector, alert, privacy, rule, and evidence settings on `SIGHUP` after validating them.
 - Optionally drop root privileges after opening capture and channel-control handles.
 
 ### It does not
@@ -56,7 +59,8 @@
 - Inject, replay, forge deauthentication frames, or run crackers.
 - Decode or store data-payload contents such as credentials.
 - Scan by probing; it does not transmit probe requests.
-- Provide a dashboard, database query layer, evidence ring buffer, or packagers yet — those are later phases.
+- Provide a dashboard, database query layer, or packagers yet — those are later phases.
+- Decode or store data-payload contents. The optional evidence pcap contains raw captured bytes, but no payload parser or credential decoder exists.
 
 ### Why "listen-only" matters
 
@@ -64,11 +68,11 @@ An evil-twin or deauth detector must observe frames; it does not need to transmi
 
 ---
 
-## Phase 1 status
+## Status
 
-Phase 1 is the complete defensive core:
+Phase 2A keeps the complete passive Phase 1 core and hardens the operational surface:
 
-| Area | Included in Phase 1 |
+| Area | Included now |
 |---|---|
 | Build | CMake >= 3.16, presets, strict warnings (`-Wall -Wextra -Wpedantic -Wconversion -Werror`) |
 | Parsers | Radiotap, 802.11 management/control/data classification, IE/security parsing |
@@ -76,12 +80,19 @@ Phase 1 is the complete defensive core:
 | Radio tuning | libnl-3/genl `nl80211` channel hopper with optional adaptive dwell |
 | Learning | Baseline learner, JSON save/load, baseline diff |
 | Detection | ET-001..ET-008 and DA-001..DA-005 |
-| Alerting | Dedup, per-rule cooldown, global rate limit, severity filter |
-| Output | Console view + JSON Lines file/stdout |
-| CLI | `learn`, `monitor`, `replay`, `baseline-diff`, `--dry-run` |
-| Tests | GoogleTest suite (53 tests) plus a real pcap golden replay |
+| Alerting | Per-rule enable/severity/confidence/threshold overrides, dedup, cooldown, global rate limit, real minimum severity |
+| Trust | Explainable 0..100 per-AP score appended to each alert explanation |
+| Privacy | Salted client pseudonyms by default; BSSIDs and group addresses stay readable |
+| Evidence | Opt-in bounded pcap ring with deterministic `newa-<alert-id>-<sequence>.pcap` references |
+| Configuration | Auto-discovery, CLI > env > YAML precedence, per-mode validation, validated `SIGHUP` reload |
+| Output | Console view (stderr with JSONL stdout) + JSON Lines file/stdout |
+| CLI | `learn`, `monitor`, `replay`, `baseline-diff`, `--dry-run`, `--json-log`, `--raw-macs`, `--min-severity`, `--rules`, `--evidence` |
+| Docs | `docs/ARCHITECTURE.md`, `docs/SCHEMA.md`, `config/rules.example.yaml`, `CHANGELOG.md` |
+| Tests | GoogleTest suite (65 tests) plus a real pcap golden replay |
 
-Not included yet: SQLite persistence/querying, `rules.yaml` severity overrides, seccomp sandbox, scenario generator, dashboard, packaging, and `docs/ARCHITECTURE.md`.
+Not included yet: SQLite persistence/querying, seccomp sandboxing, scenario generator, dashboard, and packaging.
+
+The alert schema remains `1.0`; Phase 2A filled existing `trust_score` and `evidence_ref` fields instead of adding new ones.
 
 ---
 
@@ -135,7 +146,11 @@ Press `Ctrl+C` to stop. The console refreshes roughly every five seconds and pri
 
 ### 4. Keep machine-readable alerts
 
-Use a config file or environment variable; the JSONL path can be a file or `-` for stdout:
+Use the CLI, an environment variable, or YAML; the JSONL path can be a file or `-` for stdout:
+
+```bash
+sudo ./build/Release/notevilwifianymore monitor -i wlan0 --json-log
+```
 
 ```bash
 NEWA_JSON_LOG=/var/log/notevilwifianymore/alerts.jsonl \
@@ -148,9 +163,7 @@ Or in YAML:
 json_log: /var/log/notevilwifianymore/alerts.jsonl
 ```
 
-Then pass `-c /etc/notevilwifianymore/config.yaml`.
-
-> **Phase 1 caveat:** the CLI flag `--json-log` is parsed but is not connected to the output pipeline yet. Use `json_log:` in YAML or `NEWA_JSON_LOG` instead. `NEWA_JSON_LOG=-` writes JSONL to stdout, but the startup banner also goes to stdout, so prefer a file for clean machine parsing.
+> `--json-log` is a flag: it sets the JSONL destination to `-`. When stdout carries JSONL, the banner, human console output, and spdlog messages all go to stderr, so stdout stays machine-parseable. Use a file path in YAML or `NEWA_JSON_LOG` if you prefer alerts on disk.
 
 ### 5. Compare two baselines
 
@@ -262,17 +275,21 @@ These are accepted by `learn`, `monitor`, `replay`, and `baseline-diff`.
 | Option | Meaning |
 |---|---|
 | `-i, --interface IFACE` | Capture interface; repeatable. Monitor mode required for live modes. |
-| `-c, --config PATH` | YAML configuration file. Not auto-loaded; pass it explicitly. |
+| `-c, --config PATH` | YAML configuration file. Overrides auto-discovery. |
 | `--baseline PATH` | Baseline JSON path; overrides config/env. |
 | `--channels MHz` | Capture frequency in MHz; repeatable. Overrides YAML list. |
 | `--band BAND` | `2.4`, `5`, `6`, or `all`. |
-| `--dwell-ms N` | Channel dwell time, 1..5000 ms. Default 250. |
+| `--dwell-ms N` | Channel dwell time, 10..5000 ms. Default 250. |
 | `--lock-channel` | Do not hop; stay on the current/selected channel. |
 | `--adaptive-dwell` | Stay longer on busy channels, capped at 1200 ms in the hopper. |
-| `--json-log` | Parsed in Phase 1, but not wired to output. Use `NEWA_JSON_LOG` or YAML. |
+| `--json-log` | Write versioned JSON Lines alerts to stdout; other output moves to stderr. |
+| `--raw-macs` | Show raw client MACs in alerts; off by default. |
+| `--min-severity LEVEL` | Emit only `INFO`, `LOW`, `MEDIUM`, `HIGH`, or `CRITICAL` and above. |
+| `--rules PATH` | YAML per-rule enable/severity/confidence/threshold overrides. |
+| `--evidence` | Enable the bounded pcap evidence ring. |
+| `--evidence-dir DIR` | Set evidence directory and enable evidence capture. |
 | `--syslog` | Also send log messages to syslog under `notevilwifianymore`. |
 | `--db PATH` | SQLite path; reserved for later phases, overrides `database:`. |
-| `--evidence-dir DIR` | Evidence directory; reserved for later phases. |
 | `-v, --verbose` | Increase log verbosity; repeatable. |
 | `-q, --quiet` | Reduce log verbosity to warnings and errors. |
 | `--dry-run` | Validate configuration and exit; opens no interfaces. |
@@ -289,7 +306,7 @@ These are accepted by `learn`, `monitor`, `replay`, and `baseline-diff`.
 
 Replay supports radiotap link type `127` and raw 802.11 link type `105`. Packets larger than 4096 bytes are skipped.
 
-> **Phase 1 caveat:** shared configuration validation currently requires at least one `-i/--interface` even for `replay`. Pass any placeholder interface name, for example `replay -i replay -r capture.pcapng`.
+`replay` does not require `-i/--interface`; validation uses a temporary `offline-replay` interface name internally.
 
 ### Examples
 
@@ -314,7 +331,7 @@ sudo ./build/Release/notevilwifianymore monitor -i wlan0 --band 5 --dwell-ms 500
 Analyse an offline capture:
 
 ```bash
-./build/Release/notevilwifianymore replay -i replay \
+./build/Release/notevilwifianymore replay \
   -r /tmp/capture.pcapng \
   --baseline /etc/notevilwifianymore/baseline.json
 ```
@@ -323,7 +340,15 @@ Analyse an offline capture:
 
 ## Configuration
 
-Configuration is YAML and is only read when you pass `-c/--config`. There is no implicit `/etc/...` config auto-discovery in Phase 1.
+Configuration is YAML. When no `-c/--config` is supplied, the first existing file in this order is used:
+
+1. `$NEWA_CONFIG` (when it points to a regular file)
+2. `/etc/notevilwifianymore/config.yaml`
+3. `./config.yaml`
+
+If none exists, built-in defaults are used. The selected source is logged at startup and appears in `--dry-run` output.
+
+Precedence is **CLI > environment > YAML > built-in defaults**. CLI values are held separately during YAML loading so an explicit flag cannot be overwritten by a config file.
 
 ### Complete annotated example
 
@@ -337,25 +362,37 @@ interfaces:
 # Baseline learned by the `learn` subcommand.
 baseline: /etc/notevilwifianymore/baseline.json
 
-# Reserved for later phases; accepted but not yet used.
+# SQLite path is reserved for a later phase; accepted and validated now.
 database: /var/lib/notevilwifianymore/history.sqlite
 
 # JSON Lines alert destination. Use "-" for stdout.
-# The CLI --json-log flag is not connected in Phase 1.
 json_log: /var/log/notevilwifianymore/alerts.jsonl
-
-# Reserved for later phases; accepted but not yet used.
-evidence_dir: /var/lib/notevilwifianymore/evidence
 
 # Optional spdlog file. Empty means no file sink.
 log_file: /var/log/notevilwifianymore/notevilwifianymore.log
+
+# Per-rule overrides; see config/rules.example.yaml.
+rules_file: /etc/notevilwifianymore/rules.yaml
 
 # Empty means learn every SSID heard.
 learn_ssids:
   - Home
 
-# Salt for the derived client_id field. Change this in deployments.
+# Salt for derived client pseudonyms. Change this per deployment.
 client_salt: notevilwifianymore
+
+privacy:
+  # false: client MACs are salted pseudonyms; true: raw client MACs in alerts.
+  raw_macs: false
+
+# Evidence is off by default. When enabled, each alert may reference a small pcap
+# containing raw captured frames from the bounded per-interface ring.
+evidence:
+  enabled: false
+  directory: /var/lib/notevilwifianymore/evidence
+  frame_capacity: 64
+  max_alerts: 200
+  max_bytes: 67108864
 
 capture:
   # all, 2.4, 5, or 6.
@@ -365,7 +402,7 @@ capture:
   # Example: [2412, 2437, 2462, 5180, 5745]
   channels: []
 
-  # Dwell time per channel in milliseconds.
+  # Dwell time per channel in milliseconds (10..5000).
   dwell_ms: 250
 
   # Stay longer where frames are busy, up to 1200 ms.
@@ -387,13 +424,20 @@ detectors:
   # ET-007: dBm advantage of a new same-SSID AP.
   rssi_delta_threshold: 12
 
+  # ET-005: sequence discontinuity tolerance and correlation window.
+  sequence_backstep_threshold: 32
+  sequence_anomaly_count: 4
+  sequence_window_ms: 5000
+
   # DA-001/DA-004: deauth rate and window.
   deauth_rate_threshold: 6
   deauth_window_ms: 1000
-
-  # DA-005: burst size and deauth-to-rogue-AP correlation window.
   deauth_burst_threshold: 8
   correlation_window_ms: 10000
+
+  # Hard memory caps for detector state.
+  maximum_tracked_entries: 4096
+  prune_batch: 512
 
 alerts:
   # Suppress identical rule+BSSID+SSID+src+dst alerts inside this window.
@@ -402,51 +446,53 @@ alerts:
   # Minimum spacing between alerts from the same rule.
   rule_cooldown_ms: 2000
 
-  # Hard ceiling for emitted alerts per minute.
+  # Hard ceiling for emitted alerts per minute. Zero disables the rate limit.
   global_rate_per_minute: 120
 
-  # Accepted for forward compatibility but forced to INFO in Phase 1.
+  # Real severity floor: INFO, LOW, MEDIUM, HIGH or CRITICAL.
   minimum_severity: INFO
+
+  # Dedup-state memory cap.
+  maximum_tracked_keys: 4096
 ```
 
-### Compiled-only defaults
-
-These detector/alert limits exist in Phase 1 but are not yet read from YAML:
-
-| Setting | Default | Effect |
-|---|---:|---|
-| `sequence_backstep_threshold` | 32 | ET-005 discontinuity tolerance |
-| `sequence_anomaly_count` | 4 | ET-005 anomalies before alerting |
-| `sequence_window_ms` | 5000 | ET-005 correlation window |
-| `maximum_tracked_entries` | 4096 | Per-detector memory cap |
-| `prune_batch` | 512 | Entries removed per pruning step |
-| `alerts.maximum_tracked_keys` | 4096 | Dedup-state memory cap |
+All detector and alert limits are now read from YAML; none are compiled-only.
 
 ### Validation rules
 
 `--dry-run` and normal startup reject configurations where:
 
-- No interface is configured (except for `baseline-diff`).
+- No interface is configured (except for `baseline-diff`; replay uses a temporary `offline-replay` name).
 - The baseline path is empty.
-- `capture.dwell_ms` is outside `10..5000` when loaded from YAML.
-- Deauth thresholds are zero.
-- Evil-twin thresholds are zero.
-- The alert dedup key cap is zero.
+- `capture.dwell_ms` is outside `10..5000`.
+- Deauth, evil-twin, sequence, or state-limit thresholds are zero.
+- `detectors.prune_batch` exceeds `detectors.maximum_tracked_entries`.
+- `alerts.maximum_tracked_keys` is zero.
+- Evidence is enabled but its directory is empty or any evidence cap is zero.
+- `alerts.minimum_severity` or a rule severity is not a recognised severity name.
+- A rules file contains an unknown rule ID, an unsupported threshold, or a value outside its documented range.
 
-Note that the CLI option parser initially accepts `--dwell-ms` values from `1..5000`, but final validation still enforces `10..5000`, so the effective range is `10..5000`.
+`--dwell-ms` is validated as `10..5000` during CLI parsing as well as final validation.
+
+In `monitor` mode, `SIGHUP` reloads the effective configuration using the same startup path. The new config is fully validated and built before it replaces live detector, alert, privacy, rule, and evidence state; a rejected reload logs an error and leaves the running pipeline unchanged. Interface lists, capture handles, hopper settings, and JSONL sinks are not changed by a reload.
 
 ---
 
 ## Environment variables
 
-Environment overrides are applied **after** YAML loading and **before** explicit CLI path overrides.
+Environment overrides are applied **after** YAML loading and **before** explicit CLI overrides. `NEWA_CONFIG` is different: it selects the YAML file during auto-discovery and is itself superseded by `-c/--config`.
 
 | Variable | Overrides | Purpose |
 |---|---|---|
+| `NEWA_CONFIG` | config discovery | First config file candidate |
 | `NEWA_BASELINE` | `baseline:` | Baseline JSON path |
 | `NEWA_DB` | `database:` | Reserved SQLite path |
 | `NEWA_JSON_LOG` | `json_log:` | JSONL destination; `-` means stdout |
-| `NEWA_EVIDENCE_DIR` | `evidence_dir:` | Reserved evidence directory |
+| `NEWA_MIN_SEVERITY` | `alerts.minimum_severity:` | Alert severity floor |
+| `NEWA_RULES` | `rules_file:` | Per-rule override YAML path |
+| `NEWA_RAW_MACS` | `privacy.raw_macs:` | Set to `1`/`true`/`yes`/`on` for raw client MACs |
+| `NEWA_EVIDENCE` | `evidence.enabled:` | Set to `1`/`true`/`yes`/`on` to enable evidence |
+| `NEWA_EVIDENCE_DIR` | `evidence.directory:` | Evidence directory |
 | `NEWA_LOG_FILE` | `log_file:` | spdlog file sink |
 | `NEWA_CLIENT_SALT` | `client_salt:` | Salt for derived client pseudonyms |
 | `NEWA_DROP_UID` | — | Opt-in privilege drop UID |
@@ -527,33 +573,37 @@ Every alert is a versioned JSON object, one per line. Fields:
 | `timestamp` | integer | Milliseconds since Unix epoch |
 | `channel` | integer | Channel number derived from radiotap frequency |
 | `band` | string | `2.4`, `5`, `6`, or `unknown` |
-| `bssid` | string | Claimed/observed BSSID |
+| `bssid` | string | Claimed/observed BSSID; group/BSSID addresses stay readable |
 | `ssid` | string | Observed SSID, when available |
-| `src` | string | Address 2 from the frame |
-| `dst` | string | Address 1 from the frame |
+| `src` | string | Address 2 from the frame; client MACs are salted pseudonyms unless `--raw-macs` is set |
+| `dst` | string | Address 1 from the frame; BSSIDs/group addresses readable, client MACs pseudonymized |
 | `rssi_dbm` | integer | Signal strength from radiotap, or -128 |
-| `trust_score` | integer | Reserved in Phase 1; currently -1 |
-| `explanation` | string | Human-readable reason, often with concrete values |
-| `evidence_ref` | string | Reserved in Phase 1; currently empty |
+| `trust_score` | integer | Explainable 0..100 passive trust score; `-1` only for alerts not produced by `Pipeline` |
+| `explanation` | string | Human-readable reason with concrete values and appended `[trust ...]` factors |
+| `evidence_ref` | string | Deterministic pcap filename when evidence is enabled and frames are available; otherwise empty |
 | `recommended_action` | string | Operator guidance |
 
 Illustrative line (ID shortened for readability):
 
 ```json
-{"schema_version":"1.0","id":"newa-1f3a9c2b7d4e5a60","rule":"DA-005","severity":"CRITICAL","confidence":0.95,"timestamp":1767000000123,"channel":6,"band":"2.4","bssid":"00:11:22:33:44:55","ssid":"Home","src":"00:11:22:33:44:55","dst":"ff:ff:ff:ff:ff:ff","rssi_dbm":-42,"trust_score":-1,"explanation":"Deauthentication burst against SSID 'Home' was followed 820 ms later by unlearned BSSID de:ad:be:ef:00:01 advertising the same SSID","evidence_ref":"","recommended_action":"Treat as an active evil-twin attack: verify the legitimate AP, warn affected clients and investigate the rogue transmitter."}
+{"schema_version":"1.0","id":"newa-889e5ce3c5f4c8f8","rule":"ET-007","severity":"MEDIUM","confidence":0.68,"timestamp":1200,"channel":1,"band":"2.4","bssid":"11:22:33:44:55:66","ssid":"Home","src":"11:22:33:44:55:66","dst":"ff:ff:ff:ff:ff:ff","rssi_dbm":-30,"trust_score":33,"explanation":"New BSSID 11:22:33:44:55:66 for SSID 'Home' is 30 dBm stronger than the strongest baseline AP (-60 dBm) [trust baseline=8/30 fingerprint=0/20 security=8/15 clock=5/15 rssi=6/10 age=5/5 alerts=1/5 => 33]","evidence_ref":"","recommended_action":"Locate the transmitter physically; strong unexpected APs can overlay a legitimate network."}
 ```
 
 ### Alert pipeline controls
 
 `AlertManager` applies, in order:
 
-1. Severity filter (`minimum_severity`, currently `INFO`).
-2. Dedup on `rule + bssid + ssid + src + dst` for `dedup_window_ms`.
-3. Per-rule cooldown for `rule_cooldown_ms`.
-4. Global rate limit of `global_rate_per_minute` emitted alerts per rolling minute.
-5. Sink delivery to console and/or JSONL.
+1. Rule enable/disable and severity/confidence overrides from the validated rule set.
+2. Severity filter (`minimum_severity`, real since Phase 2A).
+3. Dedup on `rule + bssid + ssid + src + dst` for `dedup_window_ms`.
+4. Per-rule cooldown for `rule_cooldown_ms`.
+5. Global rate limit of `global_rate_per_minute` emitted alerts per rolling minute.
+6. Pipeline enrichment: trust score and explanation factors, then optional evidence artefact.
+7. Sink delivery to console and/or JSONL.
 
-Counters for generated, emitted, deduplicated, cooled-down, rate-limited, and severity-filtered alerts are maintained internally and reported after `replay`.
+Counters for generated, emitted, deduplicated, cooled-down, rate-limited, severity-filtered, rules-disabled, and rules-overridden alerts are maintained internally and reported after `replay`.
+
+`trust_score` is an operational signal, not proof of maliciousness. The weights are baseline identity 30, fingerprint 20, security posture 15, TSF clock behaviour 15, RSSI range 10, observation age 5, and alert history 5. The factor breakdown is appended verbatim to `explanation` so an analyst can see why the number changed.
 
 ---
 
@@ -593,6 +643,29 @@ Counters for generated, emitted, deduplicated, cooled-down, rate-limited, and se
 - Keep `deauth_rate_threshold` low on networks where client connectivity is critical.
 - Re-learn a baseline after legitimate AP firmware upgrades, channel plans, or security changes; otherwise `ET-004` will correctly tell you something changed.
 
+### Rule overrides
+
+Pass `--rules PATH`, set `rules_file:` in YAML, or set `NEWA_RULES`. A validated rules file may use either a top-level `rules:` mapping or a root mapping keyed directly by rule ID. Unknown IDs, invalid severities, confidence outside `0.0..1.0`, and unsupported or out-of-range thresholds are rejected at startup and on reload.
+
+| Field | Applies to | Meaning |
+|---|---|---|
+| `enabled` | All 13 rules | `false` suppresses the rule before severity filtering |
+| `severity` | All 13 rules | Case-insensitive `INFO`, `LOW`, `MEDIUM`, `HIGH`, `CRITICAL` |
+| `confidence` | All 13 rules | Numeric `0.0..1.0` replacement |
+| `threshold` | `ET-005`, `ET-006`, `ET-008`, `DA-001`, `DA-004` | Detector threshold mapped from the rule ID |
+
+Threshold mapping:
+
+| Rule | YAML key | Accepted range |
+|---|---|---:|
+| `ET-005` | `sequence_backstep_threshold` | 1..65535 |
+| `ET-006` | `karma_ssid_threshold` | 1..1000 |
+| `ET-008` | `beacon_flood_bssids` | 1..10000 |
+| `DA-001` | `deauth_rate_threshold` | 1..10000 |
+| `DA-004` | `deauth_burst_threshold` | 1..10000 |
+
+See [`config/rules.example.yaml`](config/rules.example.yaml) for a complete, validated example.
+
 ---
 
 ## Architecture for geeks
@@ -622,12 +695,18 @@ ChannelHopper thread        parse_frame()
                    +-----------------+-----------------+
                                      v
                                 AlertManager
-                  (dedup / cooldown / rate limit)
+             (rules / severity / dedup / cooldown / rate limit)
+                                     |
+                                     v
+                         Pipeline::enrich()
+                    (trust score + optional pcap artefact)
                                      v
                          AlertSinkAdapter -> IOutput
                               |                 |
                          ConsoleOutput      JsonlOutput
 ```
+
+`make_frame_event()` pseudonymizes client addresses before detectors see the frame; BSSIDs and group addresses remain readable. The optional `EvidenceRing` records the original captured bytes separately, before parsing, only while evidence is enabled.
 
 ### Threading and memory
 
@@ -637,6 +716,10 @@ ChannelHopper thread        parse_frame()
 - Packets are fixed 4096-byte slots; the default ring capacity is 2048, about 8 MiB per interface.
 - Detector state is pruned on tick and capped; alert dedup state is capped and evicts oldest keys.
 - No allocation occurs in the SPSC push/pop hot path itself.
+- Evidence is a separate opt-in per-interface ring: 64 frames by default and at most 200 pcap files / 64 MiB total. It never parses payloads or synthesizes frames.
+- `SIGHUP` builds replacement rule, evidence, detector, and configuration objects before swapping them into the live pipeline, so allocation failure or validation failure leaves the previous state active.
+
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for decisions, invariants, and threat-model notes.
 
 ### Privilege model
 
@@ -681,17 +764,19 @@ Security classification understands PSK/EAP/SAE/OWE AKM suites and PMF capabilit
 
 ## Privacy and data handling
 
-- BSSIDs are network infrastructure identifiers and are included in alerts because they are needed for investigation.
-- A derived `client_id` is computed with `pseudonymize_mac()` using `client_salt`.
-- **Important Phase 1 caveat:** alert `src` and `dst` fields currently contain the raw observed MAC addresses from the frame. Treat JSONL output as sensitive access-log data and restrict file permissions.
-- No data-payload contents are parsed, logged, or written to disk.
-- No packets are written to pcap files by the application; capture files are only read by `replay`.
-- `evidence_ref` and `trust_score` are placeholders in Phase 1 and contain no evidence artefacts yet.
+- BSSIDs are network infrastructure identifiers and remain readable in alerts because they are needed for investigation. Group addresses also remain readable.
+- Client addresses in `src`/`dst` are salted `client-xxxxxxxxxxxxxxxx` pseudonyms by default. Set `--raw-macs`, `NEWA_RAW_MACS=1`, or `privacy.raw_macs: true` only for a controlled lab or investigation where raw client identities are necessary.
+- Change `client_salt` per deployment. Pseudonyms are stable for a fixed salt, which allows correlation without publishing the hardware address by default.
+- No data-payload contents are parsed or logged. The optional evidence pcap contains the original captured bytes, so enable it only when its directory is protected and retention is understood.
+- Evidence is off by default. When enabled, it is bounded by `frame_capacity`, `max_alerts`, and `max_bytes`; older artefacts are deleted first.
+- `evidence_ref` is empty when evidence is disabled or no buffered frames match the alert link type. `trust_score` is always populated by `Pipeline` and explained in `explanation`.
+- Capture files are read by `replay`; the only pcap files written by the application are opt-in evidence artefacts.
 
 Suggested hardening:
 
 ```bash
-sudo install -d -m 0750 /etc/notevilwifianymore /var/log/notevilwifianymore
+sudo install -d -m 0750 /etc/notevilwifianymore /var/log/notevilwifianymore \
+  /var/lib/notevilwifianymore/evidence
 sudo touch /var/log/notevilwifianymore/alerts.jsonl
 sudo chmod 0640 /var/log/notevilwifianymore/alerts.jsonl
 sudo chown root:adm /var/log/notevilwifianymore/alerts.jsonl
@@ -703,7 +788,7 @@ Never commit credentials, tokens, or sudo passwords to the repository. If a secr
 
 ## Operations / service example
 
-Phase 1 does not ship packaging, but a systemd unit can be written manually. Adjust paths and user/group to your system.
+Phase 2A does not ship packaging, but a systemd unit can be written manually. Adjust paths and user/group to your system.
 
 ```ini
 [Unit]
@@ -733,6 +818,8 @@ Notes:
 - `CAP_NET_RAW` is needed for pcap; `CAP_NET_ADMIN` is needed for channel hopping.
 - If you do not want privilege drop, remove the `NEWA_DROP_*` lines.
 - Use `--syslog` or `log_file:` for operational logs; keep JSONL separate for machine parsing.
+- Send `SIGHUP` to reload validated configuration without restarting. Invalid configs are rejected and the running pipeline is left unchanged.
+- If evidence is enabled, create and protect the evidence directory before starting the service.
 
 ---
 
@@ -744,12 +831,12 @@ Run the full suite:
 ctest --test-dir build/Release --output-on-failure
 ```
 
-Expected result in the verified build: **53/53 tests passed**.
+Expected result in the verified build: **65/65 tests passed**.
 
 The suite includes a real `tests/fixtures/sample.pcap` capture (radiotap link type, 67 frames) with two golden files:
 
 - `tests/fixtures/frames.json` is generated independently by `tests/fixtures/generate_fixture.py` and asserts the exact parser output for every frame.
-- `tests/fixtures/alerts.json` asserts the exact alert stream produced by replaying the capture through `Pipeline` with the checked-in baseline. The fixture deliberately exercises all 13 Phase 1 rules.
+- `tests/fixtures/alerts.json` asserts the exact alert stream produced by replaying the capture through `Pipeline` with the checked-in baseline. The fixture deliberately exercises all 13 detection rules.
 
 To intentionally update the alert golden file after a detection-logic change, run:
 
@@ -758,7 +845,7 @@ NEWA_UPDATE_GOLDEN=1 ./build/Release/newa_tests \
   --gtest_filter='PcapFixtureTest.ReplayMatchesGoldenAlerts'
 ```
 
-Review the diff before committing it; do not update the golden file just to make a failing test pass.
+Review the diff before committing it; do not update the golden file just to make a failing test pass. The Phase 2A golden alert refresh is intentional: client `src`/`dst` values are salted pseudonyms, `trust_score` is populated, and `evidence_ref` remains empty because the golden replay does not enable an evidence ring.
 
 Smoke checks:
 
@@ -774,7 +861,7 @@ Expected version output:
 notEvilWifianymore 0.1.0 (passive 802.11 WIDS)
 ```
 
-The test suite covers radiotap alignment and extended bitmaps, 802.11 header/fixed-body parsing, IE/security fingerprinting (including real big-endian RSN AKM selectors), all 13 detectors, baseline save/load/indexing/clock estimation, alert dedup/cooldown/rate limiting, YAML/environment configuration, and an end-to-end pcap golden replay.
+The test suite covers radiotap alignment and extended bitmaps, 802.11 header/fixed-body parsing, IE/security fingerprinting (including real big-endian RSN AKM selectors), all 13 detectors, baseline save/load/indexing/clock estimation, alert dedup/cooldown/rate limiting, YAML/environment/CLI precedence, rule overrides, case-insensitive severities, privacy pseudonyms, explainable trust scoring, bounded evidence pcap artefacts, stderr console routing, mode-specific validation, and an end-to-end pcap golden replay.
 
 ---
 
@@ -789,7 +876,7 @@ The test suite covers radiotap alignment and extended bitmaps, 802.11 header/fix
 | `nl80211 SET_WIPHY failed` | Driver/regulatory domain lacks channel control, or no `CAP_NET_ADMIN` | Try `--lock-channel`, check capabilities and regulatory domain |
 | No frames in console | Wrong channel, adapter not monitor, or antenna disconnected | Verify `iw dev`, try `--band 2.4`, check cabling/hardware |
 | `unsupported capture link type` in replay | Capture not radiotap/raw 802.11 | Recapture with a monitor-mode adapter |
-| JSONL mixed with banner/logs | `NEWA_JSON_LOG=-` writes alerts to stdout alongside other output | Use a file path instead |
+| JSONL mixed with banner/logs | An older config routed alerts to stdout while other output stayed there too | Use `--json-log` / `-` on Phase 2A; banner, human output and logs are now on stderr |
 | Too many duplicate alerts | Dedup/cooldown too short | Increase `alerts.dedup_window_ms` and `rule_cooldown_ms` |
 | `ET-004` after firmware upgrade | Legitimate IE fingerprint change | Re-learn the baseline for that SSID |
 | `ET-008` in a dense area | Many real APs | Raise `beacon_flood_bssids/ssids` |
@@ -807,14 +894,11 @@ capsh --print | grep -E 'cap_net_(raw|admin)'
 
 ## Roadmap
 
-Phase 1 ends at a reliable, passive detection core. Later phases are expected to add:
+Phase 2A ends at a hardened, passive detection core. Later phases are expected to add:
 
 - SQLite event history and a query/export layer (the `database:` key is already reserved).
-- Evidence ring buffer referenced by `evidence_ref`.
-- `rules.yaml` with real per-rule severity and enable/disable controls.
 - libseccomp sandbox profile.
 - Deterministic scenario generator and larger regression captures.
-- `docs/ARCHITECTURE.md` with extended threat-modelling notes.
 - Web dashboard / SIEM adapter.
 - Packaging for common distributions.
 

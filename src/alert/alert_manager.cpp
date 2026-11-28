@@ -1,5 +1,7 @@
 #include "newa/alert/alert_manager.hpp"
 
+#include "newa/alert/rules.hpp"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -21,6 +23,14 @@ void AlertManager::set_policy(const AlertPolicy& policy) noexcept {
   policy_ = policy;
 }
 
+void AlertManager::set_rules(std::shared_ptr<const RuleSet> rules) {
+  rule_set_ = std::move(rules);
+}
+
+void AlertManager::set_enricher(AlertEnricher enricher) {
+  enricher_ = std::move(enricher);
+}
+
 std::string AlertManager::dedup_key(const Alert& alert) {
   return alert.rule + '\x1f' + alert.bssid + '\x1f' + alert.ssid + '\x1f' +
          alert.src + '\x1f' + alert.dst;
@@ -28,6 +38,19 @@ std::string AlertManager::dedup_key(const Alert& alert) {
 
 void AlertManager::emit(Alert alert) {
   ++counters_.generated;
+  if (rule_set_ != nullptr) {
+    if (!rule_set_->enabled(alert.rule)) {
+      ++counters_.rules_disabled;
+      return;
+    }
+    const Severity overridden_severity = rule_set_->severity(alert.rule, alert.severity);
+    const double overridden_confidence = rule_set_->confidence(alert.rule, alert.confidence);
+    if (overridden_severity != alert.severity || overridden_confidence != alert.confidence) {
+      ++counters_.rules_overridden;
+      alert.severity = overridden_severity;
+      alert.confidence = overridden_confidence;
+    }
+  }
   if (static_cast<std::uint8_t>(alert.severity) <
       static_cast<std::uint8_t>(policy_.minimum_severity)) {
     ++counters_.severity_filtered;
@@ -67,6 +90,9 @@ void AlertManager::emit(Alert alert) {
   rule.has_emitted = true;
   rate_window_.push_back(alert.timestamp_ms);
   ++counters_.emitted;
+  if (enricher_) {
+    enricher_(alert);
+  }
   for (const auto& sink : sinks_) {
     sink->on_alert(alert);
   }

@@ -6,9 +6,15 @@
 #include <vector>
 
 #include "newa/alert/alert_manager.hpp"
+#include "newa/alert/evidence.hpp"
+#include "newa/alert/rules.hpp"
 #include "newa/detect/detector.hpp"
 
 namespace newa {
+
+struct PrivacyConfig {
+  bool raw_macs = false;
+};
 
 struct Config {
   std::vector<std::string> interfaces;
@@ -17,8 +23,11 @@ struct Config {
   std::string json_log_path;
   std::string evidence_dir = "/var/lib/notevilwifianymore/evidence";
   std::string log_file;
+  std::string rules_path;
+  EvidenceConfig evidence;
   std::vector<std::string> learn_ssids;
   std::string client_salt = "notevilwifianymore";
+  PrivacyConfig privacy;
 
   Band band = Band::Unknown;
   std::vector<std::uint16_t> channels;
@@ -28,13 +37,19 @@ struct Config {
 
   DetectorConfig detectors;
   AlertPolicy alerts;
+  RuleSet rules;
 
   static Config defaults();
   static Config load(const std::string& path, std::string* error);
   std::vector<std::string> validate() const;
   void apply_environment();
+  bool load_rules(std::string* error);
 };
 
 std::string env_string(std::string_view name, std::string fallback);
+
+// Returns the first existing config in precedence order and fills `source`
+// with a human-readable description such as "NEWA_CONFIG" or "./config.yaml".
+std::string discover_config_path(std::string* source = nullptr);
 
 }  // namespace newa

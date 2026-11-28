@@ -88,6 +88,10 @@ struct CaptureManager::Impl {
         packet.interface_index = state.index;
         packet.timestamp_us = static_cast<std::uint64_t>(header->ts.tv_sec) * 1000000ULL +
                               static_cast<std::uint64_t>(header->ts.tv_usec);
+        const int datalink = pcap_datalink(state.handle);
+        packet.link_type = datalink >= 0 && datalink <= 65535
+                               ? static_cast<std::uint16_t>(datalink)
+                               : std::uint16_t{127U};
         const std::size_t length = std::min<std::size_t>(state.name.size(),
                                                           packet.interface_name.size());
         std::memcpy(packet.interface_name.data(), state.name.data(), length);

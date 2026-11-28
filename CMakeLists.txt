@@ -128,6 +128,9 @@ set(NEWA_CORE_SOURCES
   src/detect/da005.cpp
   src/alert/alert.cpp
   src/alert/alert_manager.cpp
+  src/alert/evidence.cpp
+  src/alert/rules.cpp
+  src/trust/trust_score.cpp
   src/output/console.cpp
   src/output/jsonl.cpp
   src/app/config.cpp

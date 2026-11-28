@@ -26,15 +26,23 @@
 namespace newa {
 
 FrameEvent make_frame_event(const Frame& frame, std::string_view client_salt,
-                            std::uint64_t now_ms) noexcept {
+                            std::uint64_t now_ms, bool raw_macs) noexcept {
   FrameEvent event;
   event.frame = &frame;
   event.now_ms = now_ms;
   event.kind = frame.kind;
-  event.bssid = to_string(frame.kind == FrameKind::ProbeRequest ? frame.dot11.address3
-                                                                : frame.dot11.address2);
-  event.src = to_string(frame.dot11.address2);
-  event.dst = to_string(frame.dot11.address1);
+  const MacAddress bssid_mac = frame.kind == FrameKind::ProbeRequest
+                                   ? frame.dot11.address3
+                                   : frame.dot11.address2;
+  event.bssid = to_string(bssid_mac);
+  const auto address_label = [&](const MacAddress& mac) {
+    if (raw_macs || mac == bssid_mac || is_group_addressed(mac)) {
+      return to_string(mac);
+    }
+    return pseudonymize_mac(mac, client_salt);
+  };
+  event.src = address_label(frame.dot11.address2);
+  event.dst = address_label(frame.dot11.address1);
   event.ssid = frame.ssid();
   event.client_id = pseudonymize_mac(frame.dot11.address2, client_salt);
   return event;

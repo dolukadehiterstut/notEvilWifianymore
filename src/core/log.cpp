@@ -28,7 +28,7 @@ spdlog::level::level_enum make_level(const LogConfig& config) noexcept {
 
 void Log::initialize(const LogConfig& config) {
   std::vector<spdlog::sink_ptr> sinks;
-  auto console = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
+  auto console = std::make_shared<spdlog::sinks::stderr_color_sink_mt>();
   if (config.json_console) {
     console->set_pattern(
         "{\"ts\":\"%Y-%m-%dT%H:%M:%S.%eZ\",\"level\":\"%l\",\"logger\":\"%n\",\"msg\":\"%v\"}");

@@ -1,0 +1,49 @@
+# Changelog
+
+All notable changes to `notEvilWifianymore` are documented here. The project follows semantic versioning for the package version; phase headings describe increments within `0.1.0`.
+
+## Phase 2A - 2026-11-28
+
+Hardening of the passive Phase 1 detector core. No offensive capability was added.
+
+### Added
+
+- Per-rule override files with validated `enabled`, `severity`, `confidence`, and `threshold` values. `config/rules.example.yaml` documents every accepted rule and threshold.
+- Explainable 0..100 `trust_score` derived only from passive observations and the learned baseline. The factor breakdown is appended to `explanation`; the alert schema remains `"1.0"`.
+- Opt-in bounded pcap evidence ring. Evidence artefacts are referenced by the existing `evidence_ref` field using deterministic `newa-<alert-id>-<sequence>.pcap` filenames.
+- Client MAC pseudonymization by default for alert `src`/`dst`. BSSIDs and group addresses remain readable.
+- New CLI flags: `--json-log`, `--raw-macs`, `--min-severity`, `--rules`, `--evidence`, `--evidence-dir`.
+- New environment variables: `NEWA_CONFIG`, `NEWA_RULES`, `NEWA_MIN_SEVERITY`, `NEWA_RAW_MACS`, `NEWA_EVIDENCE`.
+- YAML auto-discovery: `$NEWA_CONFIG`, `/etc/notevilwifianymore/config.yaml`, then `./config.yaml`. The selected source is logged.
+- `SIGHUP` reload in `monitor` mode with validate-before-swap semantics.
+- Documentation: `docs/ARCHITECTURE.md`, `docs/SCHEMA.md`, and this changelog.
+- 12 new GoogleTest cases covering rules, overrides, configuration precedence, mode validation, privacy, trust, evidence, enrichment, and stderr output routing.
+
+### Changed
+
+- CLI > environment > YAML > defaults precedence is now explicit and applies to all new settings.
+- `--json-log` writes JSONL to stdout and routes banner, human console output, and logs to stderr.
+- `replay` no longer requires `-i`; validation uses a temporary `offline-replay` interface name.
+- All detector and alert limits are now read from YAML and validated.
+- `alerts.minimum_severity` is a real severity floor; severity parsing is case-insensitive.
+- Rule thresholds are mapped from rule IDs: `ET-005`, `ET-006`, `ET-008`, `DA-001`, and `DA-004`.
+- Evidence settings use `evidence.enabled`, `evidence.directory`, `evidence.frame_capacity`, `evidence.max_alerts`, and `evidence.max_bytes`; legacy `evidence_dir` remains a directory alias.
+- Golden alerts were refreshed intentionally to reflect pseudonyms, real trust scores, and empty evidence references.
+- Expected test count increased from 53 to 65.
+
+### Fixed
+
+- `--json-log`, `--raw-macs`, and `--min-severity` are connected to the runtime instead of being parsed only.
+- Config auto-discovery no longer requires an explicit `-c`.
+- `baseline-diff` validation no longer demands a capture interface.
+- Runtime reload no longer swaps in a partially built configuration when validation fails.
+- Evidence ring bookkeeping no longer depends on deque insertion order for its last-interface hint.
+
+### Non-goals
+
+- No TX, injection, replay generation, deauthentication generation, credential cracking, or payload parsing was added.
+- SQLite persistence/querying, seccomp sandboxing, dashboard, and packaging remain future phases.
+
+## Phase 1 - 2026-11-28
+
+Initial defensive core: strict C++17 build, radiotap/802.11/IE parsers, passive multi-interface capture, `nl80211` channel control, baseline learning and diff, 13 ET/DA detectors, dedup/cooldown/rate limiting, console and JSONL output, CLI subcommands, and a 53-test GoogleTest suite with a golden pcap replay.

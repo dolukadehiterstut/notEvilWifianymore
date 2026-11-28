@@ -1,0 +1,74 @@
+# Validated example of per-rule overrides for notEvilWifianymore.
+#
+# Use with:
+#   --rules config/rules.example.yaml
+#   NEWA_RULES=config/rules.example.yaml
+#   rules_file: config/rules.example.yaml
+#
+# Either a top-level `rules:` mapping (shown here) or a root mapping keyed
+# directly by rule ID is accepted. Unknown rule IDs, invalid severities,
+# confidence outside 0.0..1.0, unsupported thresholds, and out-of-range values
+# are rejected at startup and on SIGHUP reload.
+
+rules:
+  ET-001:
+    enabled: true
+    severity: high
+
+  ET-002:
+    enabled: true
+
+  ET-003:
+    enabled: true
+
+  ET-004:
+    enabled: true
+
+  ET-005:
+    enabled: true
+    severity: high
+    confidence: 0.82
+    # Maps to detectors.sequence_backstep_threshold; accepted range 1..65535.
+    threshold: 32
+
+  ET-006:
+    enabled: true
+    severity: high
+    # Maps to detectors.karma_ssid_threshold; accepted range 1..1000.
+    threshold: 6
+
+  ET-007:
+    enabled: true
+    severity: medium
+
+  ET-008:
+    enabled: true
+    severity: high
+    # Maps to detectors.beacon_flood_bssids; accepted range 1..10000.
+    threshold: 40
+
+  DA-001:
+    enabled: true
+    severity: high
+    confidence: 0.88
+    # Maps to detectors.deauth_rate_threshold; accepted range 1..10000.
+    threshold: 6
+
+  DA-002:
+    enabled: true
+    severity: high
+
+  DA-003:
+    enabled: true
+    severity: high
+
+  DA-004:
+    enabled: true
+    severity: medium
+    # Maps to detectors.deauth_burst_threshold; accepted range 1..10000.
+    threshold: 8
+
+  DA-005:
+    enabled: true
+    severity: critical
+    confidence: 0.95

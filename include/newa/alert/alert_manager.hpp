@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -12,6 +13,8 @@
 #include "newa/core/types.hpp"
 
 namespace newa {
+
+class RuleSet;
 
 class AlertSink {
  public:
@@ -27,6 +30,8 @@ struct AlertPolicy {
   std::size_t maximum_tracked_keys = 4096U;
 };
 
+using AlertEnricher = std::function<void(Alert&)>;
+
 struct AlertCounters {
   std::uint64_t generated = 0;
   std::uint64_t emitted = 0;
@@ -34,6 +39,8 @@ struct AlertCounters {
   std::uint64_t cooled_down = 0;
   std::uint64_t rate_limited = 0;
   std::uint64_t severity_filtered = 0;
+  std::uint64_t rules_disabled = 0;
+  std::uint64_t rules_overridden = 0;
 };
 
 class AlertManager {
@@ -42,6 +49,8 @@ class AlertManager {
 
   void add_sink(std::shared_ptr<AlertSink> sink);
   void set_policy(const AlertPolicy& policy) noexcept;
+  void set_rules(std::shared_ptr<const RuleSet> rules);
+  void set_enricher(AlertEnricher enricher);
   void emit(Alert alert);
   void tick(std::uint64_t now_ms) noexcept;
 
@@ -63,6 +72,8 @@ class AlertManager {
 
   AlertPolicy policy_;
   AlertCounters counters_{};
+  std::shared_ptr<const RuleSet> rule_set_;
+  AlertEnricher enricher_;
   std::vector<std::shared_ptr<AlertSink>> sinks_;
   std::map<std::string, KeyState> keys_;
   std::map<std::string, RuleState> rules_;

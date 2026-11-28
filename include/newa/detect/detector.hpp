@@ -47,7 +47,7 @@ struct FrameEvent {
 };
 
 FrameEvent make_frame_event(const Frame& frame, std::string_view client_salt,
-                            std::uint64_t now_ms) noexcept;
+                            std::uint64_t now_ms, bool raw_macs = false) noexcept;
 
 class DetectorContext {
  public:

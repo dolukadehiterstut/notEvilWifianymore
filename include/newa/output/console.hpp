@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <iosfwd>
 #include <map>
 #include <mutex>
 #include <string>
@@ -13,7 +14,7 @@ namespace newa {
 
 class ConsoleOutput final : public IOutput {
  public:
-  explicit ConsoleOutput(bool enable_color = true);
+  explicit ConsoleOutput(bool enable_color = true, bool use_stderr = false);
 
   void on_alert(const Alert& alert) override;
   void on_frame(const Frame& frame) override;
@@ -23,6 +24,8 @@ class ConsoleOutput final : public IOutput {
   void render(std::uint64_t now_ms);
 
  private:
+  std::ostream& stream() const noexcept;
+
   struct AccessPointRow {
     std::string ssid;
     std::uint8_t channel = 0;
@@ -36,6 +39,7 @@ class ConsoleOutput final : public IOutput {
   std::uint64_t alert_count_ = 0;
   std::uint64_t last_render_ms_ = 0;
   bool color_;
+  bool use_stderr_;
 };
 
 }  // namespace newa

@@ -20,6 +20,7 @@ struct RawPacket {
   std::uint32_t size = 0;
   std::uint32_t interface_index = 0;
   std::uint64_t timestamp_us = 0;
+  std::uint16_t link_type = 127U;
   std::array<char, 32> interface_name{};
   std::uint8_t interface_name_length = 0;
 

@@ -152,6 +152,12 @@ TEST(PcapFixtureTest, ReplayMatchesGoldenAlerts) {
   json actual = json::array();
   std::set<std::string> rules;
   for (const Alert& alert : alerts) {
+    // Phase 2A: client addresses are salted pseudonyms by default; BSSIDs stay
+    // readable, trust is scored and evidence is empty when no ring is enabled.
+    EXPECT_GE(alert.trust_score, 0);
+    if (!alert.dst.empty() && alert.dst != "ff:ff:ff:ff:ff:ff") {
+      EXPECT_NE(alert.dst.find("client-"), std::string::npos);
+    }
     actual.push_back(alert.to_json());
     rules.insert(alert.rule);
   }

@@ -16,6 +16,7 @@ struct CaptureMeta {
   std::uint32_t interface_index = 0;
   std::string interface_name;
   std::uint64_t timestamp_us = 0;
+  std::uint16_t link_type = 127U;  // DLT_IEEE802_11_RADIOTAP by default
 };
 
 struct Frame {

@@ -1,0 +1,174 @@
+# Architecture and Phase 2A decisions
+
+This document describes the runtime architecture of `notEvilWifianymore` and records the defensive interpretation chosen where the Phase 2A requirements were ambiguous.
+
+## Scope and invariants
+
+`notEvilWifianymore` is a receive-only 802.11 WIDS. The Phase 2A hardening keeps these invariants:
+
+- There is no transmit path. The process never injects frames, generates replay traffic, sends deauthentication or disassociation frames, probes networks, or cracks credentials.
+- Parsers consume captured bytes; they never synthesize frames. Evidence writing copies already-captured bytes into a pcap container.
+- The application does not interpret or log data-payload contents such as credentials.
+- All externally supplied limits are validated before they affect detection, alerting, or evidence retention.
+- The alert JSON schema remains `"1.0"`. New information is expressed through existing fields.
+
+## Process and data flow
+
+```text
+pcap RX threads (one per interface)
+  -> bounded SpscRing<RawPacket>
+  -> parse_frame(ByteView, CaptureMeta)
+  -> Pipeline::process(Frame, now_ms, captured_bytes)
+       -> original bytes to EvidenceRing (only when enabled)
+       -> make_frame_event() with pseudonymized client addresses
+       -> TrustScorer::observe() for beacons/probe responses
+       -> 13 detectors through DetectorContext
+  -> AlertManager::emit()
+       -> rule enable/disable and overrides
+       -> minimum severity
+       -> dedup / cooldown / global rate limit
+       -> Pipeline::enrich()
+            -> TrustScorer::score() and explanation factor text
+            -> EvidenceRing::write_for_alert() when enabled
+       -> AlertSinkAdapter
+            -> ConsoleOutput
+            -> JsonlOutput
+```
+
+`Pipeline` owns the baseline, baseline view, detector state, alert manager, trust scorer, and evidence ring. It is driven by the single analysis loop; capture threads feed it through bounded rings. `DetectorContext` is rebuilt per processing step with the current immutable-by-convention detector config.
+
+## Configuration pipeline
+
+`load_effective_config()` is the single source of truth for startup and reload:
+
+1. Select YAML: explicit `-c/--config`, otherwise `discover_config_path()`.
+2. Auto-discovery order: `$NEWA_CONFIG` if it names a regular file, `/etc/notevilwifianymore/config.yaml`, then `./config.yaml`. The selected source is logged.
+3. Load YAML defaults and validate YAML syntax and severity names.
+4. Apply environment overrides.
+5. Apply explicit CLI overrides last.
+6. Load and validate the rules file.
+7. Validate for the active subcommand.
+
+Precedence is therefore **CLI > environment > YAML > built-in defaults**. CLI-bound values are stored separately in `CliOptions` so YAML loading cannot overwrite an explicit flag. `Config::load()` itself no longer loads rules; this is deliberate so rules are resolved after environment and CLI overrides are known.
+
+`validate_for_mode()` differs by mode:
+
+- `baseline-diff` skips interface validation.
+- `replay` substitutes a temporary `offline-replay` interface name for validation, so `-i` is not required.
+- `learn` and `monitor` require at least one interface.
+
+## Runtime reload
+
+`SIGINT` and `SIGTERM` set the stop flag. `SIGHUP` sets a reload flag consumed by the monitor loop.
+
+A reload repeats `load_effective_config()` and `validate_for_mode()` before any state is changed. `Pipeline::update_runtime()` then constructs replacement rule sets, evidence rings, detector lists, configuration values, and salt strings before committing them. If validation fails or an allocation throws, the live pipeline keeps its previous state.
+
+Reloadable:
+
+- detector thresholds and state limits
+- alert policy, minimum severity, and dedup limits
+- rule overrides
+- client salt and raw-MAC privacy flag
+- evidence configuration (a new evidence ring replaces the old one)
+
+Not reloadable without a restart:
+
+- interface list and capture handles
+- channel plan, dwell time, and hopper handles
+- JSONL sink list and destination
+- privilege-drop state
+
+## Privacy decisions
+
+Decision: **client MAC addresses are pseudonymized by default; BSSIDs and group addresses remain readable.**
+
+`make_frame_event()` compares each address with the frame's BSSID and with `is_group_addressed()`. BSSID and group addresses are emitted as normal colon-separated MACs. Other addresses become `pseudonymize_mac(mac, client_salt)`, which returns `client-` plus 16 hex digits derived from FNV-1a over the salt and raw address.
+
+Rationale: BSSIDs are infrastructure identifiers needed for investigation, while client hardware addresses are personal-ish identifiers that are not required for the ET/DA rules. Pseudonymity is stable for a fixed salt so analysts can still correlate a client across alerts.
+
+Opt-in raw client addresses are available through `--raw-macs`, `NEWA_RAW_MACS`, or `privacy.raw_macs: true`. This is recorded because the requirement did not specify whether BSSIDs should also be pseudonymized; the safest useful interpretation is to protect clients while retaining operator-actionable infrastructure identifiers.
+
+## Trust scoring
+
+Decision: **keep the alert schema at `"1.0"` and append trust details to `explanation` instead of adding a new alert field.**
+
+`TrustScorer` is entirely local and passive. It observes BSSID, SSID, security mode, IE fingerprint, RSSI range, TSF values, and wall-clock observation times from beacons/probe responses. It also records how many alerts were seen for a BSSID and the worst severity.
+
+The 0..100 score is the sum of seven bounded factors:
+
+| Factor | Maximum | Source |
+|---|---:|---|
+| baseline | 30 | Known BSSID and SSID match |
+| fingerprint | 20 | IE fingerprint matches the learned AP |
+| security | 15 | Security posture matches the learned AP |
+| clock | 15 | TSF slope matches the learned AP; resets are not penalized |
+| RSSI | 10 | Observed range is near the learned range |
+| age | 5 | Recency of the latest observation |
+| alerts | 5 | Alert count and worst severity penalty |
+
+The exact text `baseline=x/30 fingerprint=x/20 ... => total` is appended to `explanation` as `[trust ...]`. A score is an investigative hint derived from passive evidence, not a verdict.
+
+## Evidence decisions
+
+Decision: **evidence is opt-in, bounded, and referenced by a deterministic filename; no alert-schema field was added.**
+
+`EvidenceRing` keeps a per-interface deque of `EvidenceFrame` objects. Each frame stores the original captured bytes, link type, timestamp, and interface name. Frames are recorded before parsing, and only when evidence is enabled.
+
+When an alert is emitted and evidence is enabled, `write_for_alert()` selects the last-used interface ring (or the first available ring), filters frames by link type, writes a classic little-endian pcap atomically via a `.tmp` file plus rename, and returns the filename. The name is `newa-<alert-id>-<sequence>.pcap`, where the alert ID is sanitized to safe characters. Sequence numbers make references deterministic within a run.
+
+Retention bounds:
+
+- `frame_capacity`: frames per interface ring
+- `max_alerts`: number of pcap artefacts retained
+- `max_bytes`: total bytes of retained artefacts
+
+Oldest artefacts are removed first when either count or byte budget is exceeded. All zero values are rejected by validation when evidence is enabled; `max_bytes` is additionally clamped to at least one byte at ring construction.
+
+Evidence pcap files contain raw captured bytes and can therefore contain raw client MACs and data-payload bytes. They are disabled by default and must be stored with restricted permissions. No payload parser or credential decoder exists.
+
+## Rule override decisions
+
+Decision: **validate rule overrides at load time and map only five rule IDs to detector thresholds.**
+
+A rules file accepts either `rules:` containing rule-ID mappings or a root mapping keyed directly by rule IDs. Every rule ID must be one of ET-001..ET-008 or DA-001..DA-005. Severities use `severity_from_string()` and are case-insensitive. Confidence must be within `0.0..1.0`.
+
+Only rules with a documented detector threshold accept `threshold`:
+
+| Rule | Detector key | Range |
+|---|---|---:|
+| `ET-005` | `sequence_backstep_threshold` | 1..65535 |
+| `ET-006` | `karma_ssid_threshold` | 1..1000 |
+| `ET-008` | `beacon_flood_bssids` | 1..10000 |
+| `DA-001` | `deauth_rate_threshold` | 1..10000 |
+| `DA-004` | `deauth_burst_threshold` | 1..10000 |
+
+Applying a threshold to any other rule is rejected rather than ignored. `with_rule_thresholds()` produces a copied `DetectorConfig`; the original remains untouched. Rule enable/disable and severity/confidence overrides are applied in `AlertManager::emit()` before severity filtering.
+
+## Output and stream routing
+
+Decision: **JSONL stdout stays clean.**
+
+When `json_log_path == "-"`, JSON Lines alerts go to stdout; the banner, human console output, replay summary, `--dry-run` output, and spdlog console output go to stderr. `ConsoleOutput` has an explicit `use_stderr` mode, and `main()` selects `std::cerr` for human output whenever JSONL stdout is active.
+
+`--json-log` is a flag that sets `json_log_path = "-"`. A file destination is configured with `json_log:` in YAML or `NEWA_JSON_LOG=/path`.
+
+## Replay decisions
+
+Decision: **replay does not require a capture interface.**
+
+CLI11 parses `-r/--read` as required for `replay`. Validation temporarily supplies `offline-replay` when `interfaces` is empty. The actual replay path uses `pcap_open_offline()` directly, accepts radiotap link type `127` and raw 802.11 link type `105`, skips packets larger than `kMaxPacketBytes`, and records the pcap link type so evidence frames match their container.
+
+## Non-goals and threat model
+
+The detector treats observed frames as untrusted input. Parsers reject truncated, malformed, or unknown fields instead of guessing; malformed frames are counted, not alerted on. Configuration and rules files are trusted operator input but are still validated so a typo cannot silently weaken detection.
+
+Out of scope and intentionally absent:
+
+- any frame transmission, injection, active scanning, deauthentication generation, or replay generation
+- credential cracking or payload/content decoding
+- external reputation services or network calls
+- SQLite persistence, dashboard, seccomp profile, and packaging
+
+## Test coverage
+
+Phase 2A adds focused tests for rule loading and validation, override application, YAML defaults, CLI/environment/YAML precedence, mode-specific validation, config discovery, privacy pseudonyms, trust scoring, evidence pcap writing, pipeline enrichment, and stderr console routing. The pcap golden fixture was refreshed intentionally to reflect pseudonymous client addresses, real trust scores, and empty evidence references.

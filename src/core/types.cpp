@@ -105,11 +105,18 @@ std::string_view to_string(Severity severity) noexcept {
 }
 
 bool severity_from_string(std::string_view text, Severity& out) noexcept {
-  if (text == "INFO") { out = Severity::Info; return true; }
-  if (text == "LOW") { out = Severity::Low; return true; }
-  if (text == "MEDIUM") { out = Severity::Medium; return true; }
-  if (text == "HIGH") { out = Severity::High; return true; }
-  if (text == "CRITICAL") { out = Severity::Critical; return true; }
+  std::string upper;
+  upper.reserve(text.size());
+  for (const char character : text) {
+    upper.push_back(static_cast<char>(
+        std::toupper(static_cast<unsigned char>(character))));
+  }
+  const std::string_view normalized(upper);
+  if (normalized == "INFO") { out = Severity::Info; return true; }
+  if (normalized == "LOW") { out = Severity::Low; return true; }
+  if (normalized == "MEDIUM") { out = Severity::Medium; return true; }
+  if (normalized == "HIGH") { out = Severity::High; return true; }
+  if (normalized == "CRITICAL") { out = Severity::Critical; return true; }
   return false;
 }
 
