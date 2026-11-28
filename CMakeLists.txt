@@ -112,6 +112,8 @@ set(NEWA_CORE_SOURCES
   src/capture/capture.cpp
   src/capture/channel_hopper.cpp
   src/baseline/baseline.cpp
+  src/alert/alert.cpp
+  src/alert/alert_manager.cpp
 )
 
 add_library(newa_core STATIC ${NEWA_CORE_SOURCES})
