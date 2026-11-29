@@ -28,6 +28,10 @@ Local alert integrations: deterministic export formats, local forwarding, and st
 - No external network calls, webhook/HTTP clients, DNS lookups, `AF_INET`/`AF_INET6` sockets, or listening sockets were added. AF_UNIX local syslog is the only socket-based output.
 - Alert schema `1.0` keeps its key order and gains no fields; history schema `1`, baseline schema `1.0`, dashboard snapshot schema `1`, and all runtime detector behavior are unchanged.
 
+### Fixed
+
+- CMake configuration now uses `SQLite3::SQLite3` only when that imported target exists and otherwise falls back to `SQLite::SQLite3`. This restores compatibility with the declared CMake 3.16 minimum and with the older CMake used by CI runners, where configure previously failed before any tests ran.
+
 ## Phase 4 - 2026-11-29
 
 File-only dashboard: a static, self-contained local HTML snapshot generated from SQLite history and/or JSONL alerts. No live-capture, radio, detector, or alert-schema behavior changed.

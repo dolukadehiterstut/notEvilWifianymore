@@ -48,6 +48,14 @@ endfunction()
 find_package(Threads REQUIRED)
 find_package(PkgConfig REQUIRED)
 find_package(SQLite3 REQUIRED)
+# FindSQLite3 has used SQLite::SQLite3 since CMake 3.14, while the
+# SQLite3::SQLite3 spelling was only introduced in CMake 4.3. Honour the
+# declared 3.16 minimum by selecting whichever imported target exists.
+if(TARGET SQLite3::SQLite3)
+  set(NEWA_SQLITE_TARGET SQLite3::SQLite3)
+else()
+  set(NEWA_SQLITE_TARGET SQLite::SQLite3)
+endif()
 pkg_check_modules(PCAP IMPORTED_TARGET REQUIRED libpcap)
 pkg_check_modules(NL3 IMPORTED_TARGET REQUIRED libnl-3.0)
 pkg_check_modules(NLGENL IMPORTED_TARGET REQUIRED libnl-genl-3.0)
@@ -151,7 +159,7 @@ add_library(newa_core STATIC ${NEWA_CORE_SOURCES})
 target_include_directories(newa_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(newa_core
   PUBLIC nlohmann_json::nlohmann_json spdlog::spdlog CLI11::CLI11 yaml-cpp
-         SQLite3::SQLite3 Threads::Threads PkgConfig::PCAP PkgConfig::NL3 PkgConfig::NLGENL
+         ${NEWA_SQLITE_TARGET} Threads::Threads PkgConfig::PCAP PkgConfig::NL3 PkgConfig::NLGENL
          PkgConfig::SECCOMP)
 newa_warnings(newa_core)
 newa_sanitizers(newa_core)
