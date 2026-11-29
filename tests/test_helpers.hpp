@@ -153,7 +153,7 @@ inline std::vector<std::uint8_t> management_frame(std::uint8_t subtype,
                                                   std::string_view bssid = {}) {
   ByteBuilder builder;
   builder.bytes(ByteView(radiotap()));
-  builder.u8(static_cast<std::uint8_t>(0x00U | (subtype << 4U)));
+  builder.u8(static_cast<std::uint8_t>(0x00U | (static_cast<unsigned int>(subtype) << 4U)));
   builder.u8(0x00U);
   builder.u16le(0U);  // duration
   append_mac(builder, mac(destination));
