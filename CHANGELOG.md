@@ -31,6 +31,7 @@ Local alert integrations: deterministic export formats, local forwarding, and st
 ### Fixed
 
 - CMake configuration now uses `SQLite3::SQLite3` only when that imported target exists and otherwise falls back to `SQLite::SQLite3`. This restores compatibility with the declared CMake 3.16 minimum and with the older CMake used by CI runners, where configure previously failed before any tests ran.
+- seccomp comparisons now use explicit `scmp_arg_cmp` values with `seccomp_rule_add_array()` instead of `SCMP_A*()` compound literals, so the strict C++17 build no longer fails under clang's `-Wc99-extensions` and `-Wmissing-field-initializers`. The allowlist is unchanged.
 
 ## Phase 4 - 2026-11-29
 

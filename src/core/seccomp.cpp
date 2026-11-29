@@ -72,17 +72,40 @@ bool add_syscalls(scmp_filter_ctx ctx, std::initializer_list<const char*> names,
   return true;
 }
 
-bool allow_socket(scmp_filter_ctx ctx, int domain, int type, int protocol, std::string* error) {
-  const int result = seccomp_rule_add(
-      ctx, SCMP_ACT_ALLOW, SCMP_SYS(socket), 3,
-      SCMP_A0(SCMP_CMP_EQ, static_cast<std::uint64_t>(domain)),
-      SCMP_A1(SCMP_CMP_EQ, static_cast<std::uint64_t>(type)),
-      SCMP_A2(SCMP_CMP_EQ, static_cast<std::uint64_t>(protocol)));
+// libseccomp's SCMP_A*() macros expand to C99 compound literals, which are not
+// valid C++ and are rejected by clang under -Wc99-extensions -Werror. Build the
+// comparison values explicitly so the policy stays strict C++17.
+struct scmp_arg_cmp make_comparison(unsigned int arg, enum scmp_compare op,
+                                    std::uint64_t datum_a,
+                                    std::uint64_t datum_b = 0U) noexcept {
+  struct scmp_arg_cmp comparison;
+  comparison.arg = arg;
+  comparison.op = op;
+  comparison.datum_a = datum_a;
+  comparison.datum_b = datum_b;
+  return comparison;
+}
+
+bool add_comparison_rule(scmp_filter_ctx ctx, int syscall,
+                         const struct scmp_arg_cmp* comparisons, unsigned int count,
+                         const char* action, std::string* error) {
+  const int result =
+      seccomp_rule_add_array(ctx, SCMP_ACT_ALLOW, syscall, count, comparisons);
   if (result < 0 && result != -EDOM) {
-    set_errno_error(error, "cannot allow required socket() call", result);
+    set_errno_error(error, action, result);
     return false;
   }
   return true;
+}
+
+bool allow_socket(scmp_filter_ctx ctx, int domain, int type, int protocol, std::string* error) {
+  const struct scmp_arg_cmp comparisons[] = {
+      make_comparison(0U, SCMP_CMP_EQ, static_cast<std::uint64_t>(domain)),
+      make_comparison(1U, SCMP_CMP_EQ, static_cast<std::uint64_t>(type)),
+      make_comparison(2U, SCMP_CMP_EQ, static_cast<std::uint64_t>(protocol)),
+  };
+  return add_comparison_rule(ctx, SCMP_SYS(socket), comparisons, 3U,
+                             "cannot allow required socket() call", error);
 }
 
 bool build_policy(scmp_filter_ctx ctx, std::string* error) {
@@ -138,28 +161,24 @@ bool build_policy(scmp_filter_ctx ctx, std::string* error) {
   // path forks or executes another program. Requiring CLONE_THREAD keeps
   // clone() from becoming a back door to fork(). clone3() is intentionally
   // omitted because its flags live behind a pointer seccomp cannot inspect.
-  int result = seccomp_rule_add(
-      ctx, SCMP_ACT_ALLOW, SCMP_SYS(clone), 1,
-      SCMP_A0(SCMP_CMP_MASKED_EQ, static_cast<std::uint64_t>(CLONE_THREAD),
-              static_cast<std::uint64_t>(CLONE_THREAD)));
-  if (result < 0 && result != -EDOM) {
-    set_errno_error(error, "cannot allow thread clone()", result);
+  const struct scmp_arg_cmp clone_comparisons[] = {make_comparison(
+      0U, SCMP_CMP_MASKED_EQ, static_cast<std::uint64_t>(CLONE_THREAD),
+      static_cast<std::uint64_t>(CLONE_THREAD))};
+  if (!add_comparison_rule(ctx, SCMP_SYS(clone), clone_comparisons, 1U,
+                           "cannot allow thread clone()", error)) {
     return false;
   }
 
-  result = seccomp_rule_add(ctx, SCMP_ACT_ALLOW, SCMP_SYS(prctl), 1,
-                            SCMP_A0(SCMP_CMP_EQ, static_cast<std::uint64_t>(PR_SET_NAME)));
-  if (result < 0 && result != -EDOM) {
-    set_errno_error(error, "cannot allow PR_SET_NAME", result);
+  const struct scmp_arg_cmp set_name_comparisons[] = {
+      make_comparison(0U, SCMP_CMP_EQ, static_cast<std::uint64_t>(PR_SET_NAME))};
+  if (!add_comparison_rule(ctx, SCMP_SYS(prctl), set_name_comparisons, 1U,
+                           "cannot allow PR_SET_NAME", error)) {
     return false;
   }
-  result = seccomp_rule_add(ctx, SCMP_ACT_ALLOW, SCMP_SYS(prctl), 1,
-                            SCMP_A0(SCMP_CMP_EQ, static_cast<std::uint64_t>(PR_GET_NAME)));
-  if (result < 0 && result != -EDOM) {
-    set_errno_error(error, "cannot allow PR_GET_NAME", result);
-    return false;
-  }
-  return true;
+  const struct scmp_arg_cmp get_name_comparisons[] = {
+      make_comparison(0U, SCMP_CMP_EQ, static_cast<std::uint64_t>(PR_GET_NAME))};
+  return add_comparison_rule(ctx, SCMP_SYS(prctl), get_name_comparisons, 1U,
+                             "cannot allow PR_GET_NAME", error);
 }
 
 }  // namespace
