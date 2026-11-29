@@ -1,16 +1,19 @@
 #include "newa/app/cli.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include <CLI/CLI.hpp>
 
 #include "newa/core/types.hpp"
+#include "newa/integrations/integrations.hpp"
 #include "newa/scenario/scenario.hpp"
 
 namespace newa {
@@ -59,6 +62,52 @@ bool parse_positive_size(const std::string& text, std::size_t& out, std::string_
     error = "invalid " + std::string(flag) + " value: " + text;
     return false;
   }
+}
+
+std::string lowercase(std::string_view value) {
+  std::string out;
+  out.reserve(value.size());
+  for (const char character : value) {
+    out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(character))));
+  }
+  return out;
+}
+
+bool validate_filter_options(const CliOptions& options, std::string& error,
+                             const char* prefix) {
+  if (!options.query_severity_text.empty()) {
+    Severity parsed = Severity::Info;
+    if (!severity_from_string(options.query_severity_text, parsed)) {
+      error = std::string("invalid ") + prefix + "--severity value: " +
+              options.query_severity_text;
+      return false;
+    }
+  }
+  return true;
+}
+
+bool validate_source_options(const CliOptions& options, std::string& error) {
+  if (options.source_databases.empty() && options.source_jsonl.empty()) {
+    error = "at least one --db or --jsonl input is required";
+    return false;
+  }
+  if (options.source_limit == 0U) {
+    error = "--limit must be greater than zero";
+    return false;
+  }
+  for (const std::string& path : options.source_databases) {
+    if (path.empty()) {
+      error = "--db path cannot be empty";
+      return false;
+    }
+  }
+  for (const std::string& path : options.source_jsonl) {
+    if (path.empty()) {
+      error = "--jsonl path cannot be empty";
+      return false;
+    }
+  }
+  return validate_filter_options(options, error, "");
 }
 
 }  // namespace
@@ -165,8 +214,9 @@ bool load_effective_config(const CliOptions& options, Config& config, std::strin
 
 std::vector<std::string> validate_for_mode(CliOptions::Mode mode, const Config& config) {
   if (mode == CliOptions::Mode::BaselineDiff || mode == CliOptions::Mode::Query ||
-      mode == CliOptions::Mode::Scenario || mode == CliOptions::Mode::Benchmark ||
-      mode == CliOptions::Mode::Regression) {
+      mode == CliOptions::Mode::Dashboard || mode == CliOptions::Mode::Export ||
+      mode == CliOptions::Mode::Forward || mode == CliOptions::Mode::Scenario ||
+      mode == CliOptions::Mode::Benchmark || mode == CliOptions::Mode::Regression) {
     return {};
   }
   if (mode == CliOptions::Mode::Replay) {
@@ -195,6 +245,12 @@ bool parse_cli(int argc, char* argv[], CliOptions& options, std::string& error) 
   auto* replay = app.add_subcommand("replay", "Deterministic offline .pcap/.pcapng analysis");
   auto* diff = app.add_subcommand("baseline-diff", "Compare two baseline JSON files");
   auto* query = app.add_subcommand("query", "Query or export SQLite alert history");
+  auto* dashboard =
+      app.add_subcommand("dashboard", "Generate a static self-refreshing local HTML dashboard");
+  auto* export_command =
+      app.add_subcommand("export", "Export alerts as JSONL, CEF, LEEF or Splunk records");
+  auto* forward = app.add_subcommand(
+      "forward", "Forward alerts to a local file or local AF_UNIX syslog socket");
   auto* scenario =
       app.add_subcommand("scenario", "Generate deterministic offline PCAP scenarios");
   auto* benchmark = app.add_subcommand(
@@ -242,9 +298,20 @@ bool parse_cli(int argc, char* argv[], CliOptions& options, std::string& error) 
     command->add_flag("--dry-run", options.dry_run, "Validate configuration and exit");
   };
 
+  auto add_forwarding_options = [&](CLI::App* command) {
+    command->add_option("--forward-file", options.live_forward_file,
+                        "Also forward emitted alerts to this local file (startup-only)");
+    command->add_option("--forward-syslog", options.live_forward_socket,
+                        "Also forward emitted alerts to this AF_UNIX syslog socket (startup-only)");
+    command->add_option("--forward-format", options.live_forward_format,
+                        "Forwarding format: jsonl, cef, leef or splunk");
+  };
+
   add_common(learn);
   add_common(monitor);
+  add_forwarding_options(monitor);
   add_common(replay);
+  add_forwarding_options(replay);
   add_common(diff);
   add_common(query);
 
@@ -266,6 +333,44 @@ bool parse_cli(int argc, char* argv[], CliOptions& options, std::string& error) 
   query->add_option("--output", options.query_output, "Write results to this file, or - for stdout");
   query->add_flag("--json", options.query_json, "Emit versioned JSON Lines records");
   query->add_flag("--count", options.query_count, "Print only the matching alert count");
+
+  auto add_source_options = [&](CLI::App* command) {
+    command->add_option("--db", options.source_databases,
+                        "Read alerts from this SQLite history file (repeatable)");
+    command->add_option("--jsonl", options.source_jsonl,
+                        "Read alerts from this JSONL file (repeatable)");
+    command->add_option("--limit", options.source_limit,
+                        "Maximum newest alerts to include (default 1000)");
+    command->add_option("--rule", options.query_rules, "Only this rule ID (repeatable)");
+    command->add_option("--severity", options.query_severity_text, "Only this severity");
+    command->add_option("--bssid", options.query_bssid, "Only this BSSID");
+    command->add_option("--ssid", options.query_ssid, "Only this SSID");
+    command->add_option("--since", options.query_since_ms, "Alerts at or after Unix milliseconds");
+    command->add_option("--until", options.query_until_ms, "Alerts at or before Unix milliseconds");
+  };
+
+  add_source_options(dashboard);
+  dashboard->add_option("--output", options.dashboard_output, "HTML output path")
+      ->required();
+  dashboard->add_option("--title", options.dashboard_title, "Dashboard title");
+  dashboard->add_option("--refresh-seconds", options.dashboard_refresh_seconds,
+                        "Browser reload interval; 0 disables auto-refresh");
+
+  add_source_options(export_command);
+  export_command->add_option("--format", options.export_format,
+                             "Export format: jsonl, cef, leef or splunk");
+  export_command->add_option("--output", options.export_output,
+                             "Output path, or - for stdout")
+      ->required();
+
+  add_source_options(forward);
+  forward->add_option("--target", options.forward_target, "Target: file or syslog");
+  forward->add_option("--format", options.forward_format,
+                      "Forwarding format: jsonl, cef, leef or splunk");
+  forward->add_option("--output", options.export_output,
+                      "File output path, or - for stdout (file target)");
+  forward->add_option("--socket", options.forward_socket,
+                      "AF_UNIX datagram socket path (syslog target)");
 
   scenario->add_flag("--list", options.scenario_list, "List scenario names and exit");
   scenario->add_option("--name", options.scenario_name,
@@ -322,6 +427,12 @@ bool parse_cli(int argc, char* argv[], CliOptions& options, std::string& error) 
     options.mode = CliOptions::Mode::BaselineDiff;
   } else if (query->parsed()) {
     options.mode = CliOptions::Mode::Query;
+  } else if (dashboard->parsed()) {
+    options.mode = CliOptions::Mode::Dashboard;
+  } else if (export_command->parsed()) {
+    options.mode = CliOptions::Mode::Export;
+  } else if (forward->parsed()) {
+    options.mode = CliOptions::Mode::Forward;
   } else if (scenario->parsed()) {
     options.mode = CliOptions::Mode::Scenario;
   } else if (benchmark->parsed()) {
@@ -403,13 +514,71 @@ bool parse_cli(int argc, char* argv[], CliOptions& options, std::string& error) 
     }
     return true;
   }
-  if (options.mode == CliOptions::Mode::Query) {
-    if (!options.query_severity_text.empty()) {
-      Severity parsed = Severity::Info;
-      if (!severity_from_string(options.query_severity_text, parsed)) {
-        error = "invalid query --severity value: " + options.query_severity_text;
+  if (options.mode == CliOptions::Mode::Dashboard || options.mode == CliOptions::Mode::Export ||
+      options.mode == CliOptions::Mode::Forward) {
+    // Dashboard and integrations are file-only modes: they never discover a
+    // runtime config, install signal handlers, or touch the sandbox.
+    options.config = Config{};
+    options.config_source.clear();
+    if (!validate_source_options(options, error)) {
+      return false;
+    }
+    if (options.mode == CliOptions::Mode::Dashboard) {
+      if (options.dashboard_output.empty()) {
+        error = "dashboard requires --output";
         return false;
       }
+      if (options.dashboard_title.empty()) {
+        error = "dashboard --title cannot be empty";
+        return false;
+      }
+      if (options.dashboard_refresh_seconds > 86400U) {
+        error = "dashboard --refresh-seconds is too large";
+        return false;
+      }
+      return true;
+    }
+    if (options.mode == CliOptions::Mode::Export) {
+      integrations::ExportFormat parsed = integrations::ExportFormat::Jsonl;
+      if (!integrations::parse_format(options.export_format, parsed, &error)) {
+        return false;
+      }
+      return true;
+    }
+    integrations::ExportFormat parsed = integrations::ExportFormat::Jsonl;
+    if (!integrations::parse_format(options.forward_format, parsed, &error)) {
+      return false;
+    }
+    const std::string target = lowercase(options.forward_target);
+    if (target == "file") {
+      if (options.export_output.empty()) {
+        error = "forward --target file requires --output";
+        return false;
+      }
+      if (!options.forward_socket.empty()) {
+        error = "forward --socket is only valid with --target syslog";
+        return false;
+      }
+      options.forward_target = "file";
+    } else if (target == "syslog") {
+      if (options.forward_socket.empty()) {
+        error = "forward --target syslog requires --socket";
+        return false;
+      }
+      if (!options.export_output.empty()) {
+        error = "forward --output is only valid with --target file";
+        return false;
+      }
+      options.forward_target = "syslog";
+    } else {
+      error = "invalid --target value: " + options.forward_target;
+      return false;
+    }
+    return true;
+  }
+  if (options.mode == CliOptions::Mode::Query) {
+    if (!validate_filter_options(options, error, "query ")) {
+      return false;
     }
     if (options.query_limit == 0U) {
       error = "query --limit must be greater than zero";
@@ -417,6 +586,12 @@ bool parse_cli(int argc, char* argv[], CliOptions& options, std::string& error) 
     }
     if (options.query_count && options.query_json) {
       error = "query --count cannot be combined with --json";
+      return false;
+    }
+  }
+  if (!options.live_forward_file.empty() || !options.live_forward_socket.empty()) {
+    integrations::ExportFormat parsed = integrations::ExportFormat::Jsonl;
+    if (!integrations::parse_format(options.live_forward_format, parsed, &error)) {
       return false;
     }
   }

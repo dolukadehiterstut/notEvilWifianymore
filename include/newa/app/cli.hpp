@@ -16,6 +16,9 @@ struct CliOptions {
     Replay,
     BaselineDiff,
     Query,
+    Dashboard,
+    Export,
+    Forward,
     Scenario,
     Benchmark,
     Regression
@@ -44,6 +47,28 @@ struct CliOptions {
   std::uint64_t query_until_ms = 0U;
   std::size_t query_limit = 100U;
   std::string query_output;
+
+  // Shared inputs for the file-only dashboard/export/forward modes.
+  std::vector<std::string> source_databases;
+  std::vector<std::string> source_jsonl;
+  std::size_t source_limit = 1000U;
+
+  std::string dashboard_output;
+  std::string dashboard_title = "notEvilWifianymore passive WIDS";
+  unsigned dashboard_refresh_seconds = 30U;
+
+  std::string export_format = "jsonl";
+  std::string export_output;
+
+  std::string forward_target = "file";
+  std::string forward_socket;
+  std::string forward_format = "jsonl";
+
+  // Startup-only live forwarding (monitor/replay). SIGHUP does not rebuild sinks.
+  std::string live_forward_file;
+  std::string live_forward_socket;
+  std::string live_forward_format = "jsonl";
+
   std::string scenario_name;
   std::string scenario_output_dir;
   std::uint64_t scenario_start_us = 1000000ULL;

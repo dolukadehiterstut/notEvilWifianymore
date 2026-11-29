@@ -4,9 +4,9 @@ Thanks for helping improve `notEvilWifianymore`. This is a defensive, receive-on
 
 ## Ground rules
 
-- **Passive only:** no TX path, injection, replay generation, deauthentication generation, active probing, credential cracking, or data-payload parsing.
+- **Passive and local only:** no TX path, injection, replay generation, deauthentication generation, active probing, credential cracking, or data-payload parsing; no external network calls, dashboard server, HTTP/webhook/DNS, or `AF_INET`/`AF_INET6` egress. AF_UNIX local syslog is the only socket-based output.
 - **Privacy by default:** client MACs stay salted pseudonyms unless a user explicitly opts into raw identifiers.
-- **Schema discipline:** preserve alert schema `1.0`, baseline schema `1.0`, and history schema `1` unless a version bump is part of the proposed change.
+- **Schema discipline:** preserve alert schema `1.0` and its key order, baseline schema `1.0`, history schema `1`, and dashboard snapshot schema `1` unless a version bump is part of the proposed change. Integration formats (`jsonl`, `cef`, `leef`, `splunk`) are local encodings of alert `1.0` fields, not new alert fields or schemas.
 - **No placeholders:** production code must be complete, tested, and documented. Avoid TODOs, stubs, and speculative APIs.
 - **Responsible disclosure:** report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 
@@ -22,7 +22,7 @@ cmake --build --preset Release --parallel
 ctest --test-dir build/Release --output-on-failure
 ```
 
-The expected Release result is **95/95 CTest tests passed** (94 GoogleTest cases plus the packaging `unittest` suite). If you intentionally change the test count or a golden file, explain it in the pull request and `CHANGELOG.md`.
+The expected Release result is **107/107 CTest tests passed** (106 GoogleTest cases plus the packaging `unittest` suite). The previous expected count was 95/95 (94 + 1); Phase 4 added 4 dashboard cases and Phase 5 added 8 alert-I/O/integration cases. If you intentionally change the test count or a golden file, explain it in the pull request and `CHANGELOG.md`.
 
 ## Development workflow
 
@@ -45,11 +45,13 @@ Run these locally before requesting review:
 | Thread sanitizer | `cmake --preset TSan && cmake --build --preset TSan --parallel && ctest --test-dir build/TSan --output-on-failure -E 'SandboxTest\.EnforcesPolicyInChild'` |
 | Coverage | `cmake --preset Coverage && cmake --build --preset Coverage --parallel && ctest --test-dir build/Coverage --output-on-failure` |
 | Offline validation smoke | `./build/Release/notevilwifianymore benchmark -b tests/fixtures/office-baseline.json -r tests/fixtures/benign-office.pcap --max-alerts 0 && ./build/Release/notevilwifianymore regression -s tests/fixtures/validation-suite.json` |
+| Dashboard smoke | `./build/Release/notevilwifianymore dashboard --jsonl tests/fixtures/attack-regression-alerts.jsonl --output /tmp/newa-dashboard.html && grep -q 'newa-data' /tmp/newa-dashboard.html` |
+| Integration smoke | `./build/Release/notevilwifianymore export --jsonl tests/fixtures/attack-regression-alerts.jsonl --format cef --output /tmp/alerts.cef && ./build/Release/notevilwifianymore forward --jsonl tests/fixtures/attack-regression-alerts.jsonl --target file --output /tmp/forwarded.jsonl` |
 | Packaging tests | `NEWA_REPO_ROOT="$PWD" NEWA_RELEASE_SCRIPT="$PWD/tools/release_artifacts.py" python3 tests/test_packaging.py` |
 | Release artefacts | `python3 tools/release_artifacts.py build --version 0.1.0 --commit HEAD --source-date-epoch "$(tr -d '[:space:]' < RELEASE_DATE_EPOCH)" --binary build/Release/notevilwifianymore --output-dir /tmp/newa-artifacts` followed by `verify --expect` for both archives |
 | Workflow syntax | `actionlint` if `.github/workflows/` changed |
 
-The full CI workflow runs a GCC/Clang Debug/Release matrix, sanitizer jobs, a coverage job, sandboxed CLI smoke checks, offline validation smoke checks, and a packaging/install smoke job. See [docs/RELEASING.md](docs/RELEASING.md) for details.
+The full CI workflow runs a GCC/Clang Debug/Release matrix with the full 107-test CTest suite, sanitizer jobs, a coverage job, sandboxed CLI smoke checks, offline scenario and validation smoke checks, dashboard and integration smoke checks, and a packaging/install smoke job. See [docs/RELEASING.md](docs/RELEASING.md) for details.
 
 ## Packaging changes
 
@@ -93,7 +95,8 @@ The full CI workflow runs a GCC/Clang Debug/Release matrix, sanitizer jobs, a co
 ## Style and review expectations
 
 - C++17 with `-Wall -Wextra -Wpedantic -Wconversion -Werror`; do not suppress warnings without a precise reason.
-- Prefer small headers and `.cpp` files with clear ownership of state.
+- Prefer small headers and `.cpp` files with clear ownership of state. New modules follow the existing source map: `src/alert/` for strict alert decoding and shared source loading, `src/dashboard/` for local HTML snapshot generation, and `src/integrations/` for deterministic formats and local forwarding.
+- Keep file-only modes file-only: `dashboard`, `export`, and `forward` skip config discovery, signal handlers, sandbox setup, and the live banner; no dashboard server, HTTP client, DNS, or `AF_INET`/`AF_INET6` egress is acceptable.
 - Bound all memory and retention paths; reject invalid configuration instead of guessing.
 - Keep secrets, raw captures, and personally identifying sample data out of commits.
 - Reference the issue being addressed and call out any behavior change that operators need to know about.

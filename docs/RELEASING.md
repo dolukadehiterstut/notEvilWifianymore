@@ -1,6 +1,6 @@
 # Releasing and CI
 
-Phase 3A adds continuous integration and tag-driven release automation around the passive WIDS. Phase 3B adds offline scenario generation and a generation/replay smoke check. Phase 3C adds offline validation benchmarks and regression suites with their own smoke check. Phase 3D adds reproducible release archives, checksum verification, and AUR-ready Arch packaging. None of these phases changes runtime behavior or the project's receive-only boundary.
+Phase 3A adds continuous integration and tag-driven release automation around the passive WIDS. Phase 3B adds offline scenario generation and a generation/replay smoke check. Phase 3C adds offline validation benchmarks and regression suites with their own smoke check. Phase 3D adds reproducible release archives, checksum verification, and AUR-ready Arch packaging. Phase 4 adds a file-only dashboard smoke check. Phase 5 adds local export/forwarding smoke checks and startup-only live forwarding. None of these phases changes runtime detection behavior or the project's receive-only boundary.
 
 ## CI workflow
 
@@ -12,17 +12,20 @@ Phase 3A adds continuous integration and tag-driven release automation around th
 | `seccomp-smoke` | `--version`, `monitor --dry-run`, `baseline-diff`, offline `replay`, and `query` with `--sandbox` enabled |
 | `scenario-smoke` | Offline `scenario --list`, `scenario --name mixed`, and replay of the generated mixed capture |
 | `validation-smoke` | Offline benign benchmark, multi-adapter benchmark, and golden `regression --suite` check |
+| `dashboard-smoke` | Offline `dashboard --jsonl` generation, HTML file check, and embedded `newa-data` marker check |
+| `integration-smoke` | Offline JSONL-to-CEF `export`, JSONL-to-file `forward`, and record checks with no network |
 | `packaging-smoke` | Packaging syntax, install layout, deterministic archives, checksum verification, and AUR checksum consistency |
 | `sanitizers` | ASan, UBSan, and TSan builds and tests |
 | `coverage` | GCov/LCOV data collection, filtered report, and workflow artifact upload |
 
-All builds use the project's strict warning flags. Secrets are not required by CI. The in-child seccomp enforcement test is skipped only under sanitizers because sanitizer runtimes make syscalls outside the fixed allowlist; the normal matrix runs it.
+All builds use the project's strict warning flags. The `build-test` matrix still runs the full CTest suite: 107/107 tests (106 GoogleTest cases plus one packaging `unittest` entry; previously 95/95). Secrets are not required by CI. The in-child seccomp enforcement test is skipped only under sanitizers because sanitizer runtimes make syscalls outside the fixed allowlist; the normal matrix runs it.
 
 ## Versioning
 
 - Package version: `project(... VERSION ...)` in `CMakeLists.txt`.
 - Human-facing phase history: `CHANGELOG.md`.
-- Alert schema: `1.0`; baseline schema: `1.0`; SQLite history schema: `1`; scenario manifest schema: `1`; validation suite manifest schema: `1`.
+- Alert schema: `1.0`; baseline schema: `1.0`; SQLite history schema: `1`; dashboard snapshot schema: `1`; scenario manifest schema: `1`; validation suite manifest schema: `1`.
+- Integration record formats: `jsonl`, `cef`, `leef`, `splunk` over alert schema `1.0`; local syslog framing is `<PRI>` + selected record over AF_UNIX.
 - Source archive checksum: `packaging/arch/PKGBUILD` and `packaging/arch/.SRCINFO`.
 
 A release tag must be `v` plus the exact CMake project version, for example `v0.1.0`. The release workflow verifies this before publishing.
@@ -58,6 +61,7 @@ A release tag must be `v` plus the exact CMake project version, for example `v0.
    - builds and runs the full CTest suite, including packaging tests,
    - runs a sandboxed offline replay smoke check,
    - runs an offline validation benchmark/regression smoke check,
+   - runs a local dashboard HTML smoke check and a CEF export/file-forward integration smoke check,
    - builds deterministic source and Linux x86_64 binary archives with `tools/release_artifacts.py`,
    - verifies `SHA256SUMS.txt` for exactly those two artefacts,
    - checks that the pinned AUR source checksum matches the generated archive,
@@ -119,7 +123,26 @@ rm -rf /tmp/newa-scenario-smoke
 
 ./build/Release/notevilwifianymore regression \
   -s tests/fixtures/validation-suite.json
+
+# Dashboard and local integration smoke checks. alerts.json is a
+# pretty-printed golden array, so use the .jsonl fixture as --jsonl input.
+./build/Release/notevilwifianymore dashboard \
+  --jsonl tests/fixtures/attack-regression-alerts.jsonl \
+  --output "${RUNNER_TEMP:-/tmp}/newa-dashboard.html"
+grep -q 'newa-data' "${RUNNER_TEMP:-/tmp}/newa-dashboard.html"
+
+./build/Release/notevilwifianymore export \
+  --jsonl tests/fixtures/attack-regression-alerts.jsonl \
+  --format cef --output "${RUNNER_TEMP:-/tmp}/newa-alerts.cef"
+grep -q '^CEF:0|' "${RUNNER_TEMP:-/tmp}/newa-alerts.cef"
+
+./build/Release/notevilwifianymore forward \
+  --jsonl tests/fixtures/attack-regression-alerts.jsonl \
+  --target file --output "${RUNNER_TEMP:-/tmp}/newa-forwarded.jsonl"
+grep -q '"schema_version":"1.0"' "${RUNNER_TEMP:-/tmp}/newa-forwarded.jsonl"
 ```
+
+These are the same local-only checks run by `dashboard-smoke` and `integration-smoke` in CI and in the release workflow. They open no radio, no listening socket, and no external network connection; syslog forwarding, when used, is AF_UNIX only.
 
 ## Recovery
 

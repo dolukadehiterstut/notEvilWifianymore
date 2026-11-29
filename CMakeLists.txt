@@ -130,9 +130,12 @@ set(NEWA_CORE_SOURCES
   src/detect/da004.cpp
   src/detect/da005.cpp
   src/alert/alert.cpp
+  src/alert/alert_io.cpp
   src/alert/alert_manager.cpp
   src/alert/evidence.cpp
   src/alert/rules.cpp
+  src/dashboard/dashboard.cpp
+  src/integrations/integrations.cpp
   src/db/sqlite_history.cpp
   src/db/sqlite_sink.cpp
   src/trust/trust_score.cpp

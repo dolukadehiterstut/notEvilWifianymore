@@ -13,10 +13,12 @@
 
 - Repository: <https://github.com/dolukadehiterstut/notEvilWifianymore.git>
 - Binary / CLI: `notevilwifianymore`
-- Version: `0.1.0` (feature phase 2C; delivery phase 3A; validation phase 3C; packaging phase 3D)
+- Version: `0.1.0` (feature phase 2C; delivery phase 3A; validation phase 3C; packaging phase 3D; dashboard phase 4; integrations phase 5)
 - Language: C++17
 - Alert schema: `1.0`
 - History schema: `1`
+- Dashboard snapshot schema: `1`
+- Integration record formats: `jsonl`, `cef`, `leef`, `splunk` (alert schema `1.0`)
 - Default baseline path: `/etc/notevilwifianymore/baseline.json`
 
 ---
@@ -39,6 +41,8 @@
 - [Baselines](#baselines)
 - [Alerts and JSONL output](#alerts-and-jsonl-output)
 - [Alert history and query](#alert-history-and-query)
+- [Dashboard snapshots](#dashboard-snapshots)
+- [Integrations and local forwarding](#integrations-and-local-forwarding)
 - [Scenario generator](#scenario-generator)
 - [Validation suite](#validation-suite)
 - [Detection rules](#detection-rules)
@@ -70,6 +74,8 @@
 - Score per-AP trust from passive observations and explain each score inside the alert.
 - Optionally retain a small, bounded pcap evidence ring and reference an artefact from an alert.
 - Optionally persist emitted alerts to a local SQLite history database and query/export them later.
+- Generate a self-contained, self-refreshing local HTML dashboard from SQLite history and/or JSONL alerts.
+- Export alerts as JSONL, CEF, LEEF, or Splunk records, and forward them to a local file or a local AF_UNIX syslog socket.
 - Benchmark benign captures and run golden regression suites entirely offline, including multi-adapter captures merged by timestamp.
 - Reload detector, alert, privacy, rule, and evidence settings on `SIGHUP` after validating them.
 - Optionally drop root privileges after opening capture and channel-control handles.
@@ -81,7 +87,7 @@
 - Inject, replay, forge deauthentication frames, or run crackers.
 - Decode or store data-payload contents such as credentials. The optional evidence pcap contains raw captured bytes, but no payload parser or credential decoder exists.
 - Scan by probing; it does not transmit probe requests.
-- Provide a dashboard yet; Arch Linux packaging is available under [`packaging/arch/`](packaging/arch/).
+- Host a dashboard server, listen on a socket for it, or make external network calls. The dashboard is a local HTML file that the browser reloads; Arch Linux packaging is available under [`packaging/arch/`](packaging/arch/).
 
 ### Why "listen-only" matters
 
@@ -106,7 +112,7 @@ Every path has the same non-negotiable rule: the process listens only. It never 
 Think of `notEvilWifianymore` as a security camera for Wi-Fi you own or are authorised to observe. You point a monitor-mode adapter at the air, teach the tool what your access points normally look like, and then leave it listening. When observed frames contradict that learned picture, it writes an alert. It does not challenge, block, deauthenticate, probe, or repair anything.
 
 ```text
-passive frames -> parse -> learn baseline -> compare -> 13 rules -> filter/explain -> console / JSONL / SQLite
+passive frames -> parse -> learn baseline -> compare -> 13 rules -> filter/explain -> console / JSONL / SQLite / local dashboard / local integrations
 ```
 
 | Plain-language question | What the tool does |
@@ -115,7 +121,7 @@ passive frames -> parse -> learn baseline -> compare -> 13 rules -> filter/expla
 | "Is one radio claiming many identities?" | Tracks sequence numbers, repeated probe answers, and beacon floods (`ET-005`, `ET-006`, `ET-008`). |
 | "Is someone disrupting clients?" | Watches deauthentication/disassociation rates, broadcast frames, reason codes, and deauth-then-rogue-AP patterns (`DA-001`..`DA-005`). |
 | "How do I judge an alert?" | Each alert carries severity, confidence, an explainable `trust_score`, a reason string, and a recommended passive action. |
-| "What does it do back?" | Nothing on the air. Alerts go only to the console, JSON Lines, and optional local files/database. |
+| "What does it do back?" | Nothing on the air and nothing off-box. Alerts go only to the console, JSON Lines, optional local files/database, a local HTML snapshot, and local file/AF_UNIX syslog forwarding. |
 
 There is no cloud service, account, external reputation lookup, or outbound network call. After dependencies are installed, the sensor works offline. It is a detector, not a Wi-Fi password cracker and not a blocker.
 
@@ -123,7 +129,7 @@ There is no cloud service, account, external reputation lookup, or outbound netw
 
 ## Status
 
-Phase 3D extends the passive Phase 1/2A/2B/2C/3A/3B/3C core with Arch Linux packaging, reproducible release artefacts, and checksum verification. Runtime capture and detection behavior is unchanged from Phase 2C:
+Phase 5 extends the passive Phase 1/2A/2B/2C/3A/3B/3C/3D/4 core with local alert integrations and live forwarding. Phase 4 added a file-only HTML dashboard. Runtime capture and detection behavior is unchanged from Phase 2C:
 
 | Area | Included now |
 |---|---|
@@ -141,18 +147,20 @@ Phase 3D extends the passive Phase 1/2A/2B/2C/3A/3B/3C core with Arch Linux pack
 | Sandbox | Opt-in libseccomp allowlist; default `EPERM`, `PR_SET_NO_NEW_PRIVS`, `TSYNC` across worker threads |
 | Configuration | Auto-discovery, CLI > env > YAML precedence, per-mode validation, validated `SIGHUP` reload |
 | Output | Console view (stderr with JSONL stdout) + JSON Lines file/stdout + SQLite query/export |
+| Dashboard | File-only static HTML snapshot with embedded JSON, inline CSS/JS, KPI cards, severity/AP/timeline views, and filterable alert history; no server socket |
+| Integrations | File-only `export` to `jsonl`/`cef`/`leef`/`splunk`, `forward` to a local file or AF_UNIX syslog, and startup-only live forwarding on `monitor`/`replay` |
 | Scenario generation | Ten fixed offline captures with generated baseline and manifest; deterministic from `--start-us` |
 | Validation | Benign false-positive benchmarks, timestamp-merged multi-adapter captures, golden JSONL regression cases, and suite manifest schema `1` |
-| CLI | `learn`, `monitor`, `replay`, `baseline-diff`, `query`, `scenario`, `benchmark`, `regression`, `--db`, `--history`, `--history-max-rows`, `--sandbox`, `--dry-run`, `--json-log`, `--raw-macs`, `--min-severity`, `--rules`, `--evidence` |
-| Delivery | GitHub Actions CI matrix, sanitizers, coverage, sandboxed CLI smoke checks, scenario/validation smoke checks, packaging smoke checks, tag-driven releases |
+| CLI | `learn`, `monitor`, `replay`, `baseline-diff`, `query`, `dashboard`, `export`, `forward`, `scenario`, `benchmark`, `regression`, `--db`, `--jsonl`, `--history`, `--history-max-rows`, `--sandbox`, `--dry-run`, `--json-log`, `--raw-macs`, `--min-severity`, `--rules`, `--evidence`, `--forward-file`, `--forward-syslog`, `--forward-format` |
+| Delivery | GitHub Actions CI matrix, sanitizers, coverage, sandboxed CLI smoke checks, scenario/validation smoke checks, dashboard/integration smoke checks, packaging smoke checks, tag-driven releases |
 | Packaging | AUR-ready `PKGBUILD`/`.SRCINFO`, CMake install rules, deterministic source/binary archives, and `SHA256SUMS.txt` verification |
 | Policies | `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, issue and PR templates |
 | Docs | `docs/ARCHITECTURE.md`, `docs/SCHEMA.md`, `docs/RELEASING.md`, `config/rules.example.yaml`, `CHANGELOG.md` |
-| Tests | GoogleTest suite (94 cases), packaging `unittest` suite, real pcap golden replay, generated scenario replay checks, and validation suite golden checks |
+| Tests | GoogleTest suite (106 cases), packaging `unittest` suite, real pcap golden replay, generated scenario replay checks, validation suite golden checks, dashboard snapshot/escaping checks, and integration/forwarding checks |
 
-Not included yet: a dashboard.
+The dashboard is generated by a file-only command; there is no dashboard server or listener. Integrations are likewise local: exports write files/stdout, forwarding targets are a local file or an AF_UNIX datagram syslog socket, and no HTTP/webhook/DNS/`AF_INET`/`AF_INET6` egress exists.
 
-The alert JSON schema remains `1.0`; Phase 2A filled existing `trust_score` and `evidence_ref` fields instead of adding new ones. The SQLite database has its own `history_schema = 1` metadata key and stores only those same alert fields — no frame payloads or credentials.
+The alert JSON schema remains `1.0`; Phase 2A filled existing `trust_score` and `evidence_ref` fields instead of adding new ones. The SQLite database has its own `history_schema = 1` metadata key and stores only those same alert fields — no frame payloads or credentials. Dashboard snapshots use schema `1` for their embedded data; integration records are deterministic encodings of the same alert schema `1.0` fields under the format names `jsonl`, `cef`, `leef`, and `splunk`.
 
 ---
 
@@ -275,6 +283,22 @@ Later, query the same file without touching the radio:
 
 See [Alert history and query](#alert-history-and-query) for filters, export, and retention details.
 
+### 7. Review a dashboard and export alerts offline
+
+Both commands read the same history/JSONL inputs and never touch the radio:
+
+```bash
+./build/Release/notevilwifianymore dashboard \
+  --db /var/lib/notevilwifianymore/history.sqlite \
+  --output /tmp/newa-dashboard.html --refresh-seconds 30
+
+./build/Release/notevilwifianymore export \
+  --db /var/lib/notevilwifianymore/history.sqlite \
+  --severity HIGH --format cef --output /tmp/high-alerts.cef
+```
+
+Open the HTML file locally and let the browser reload it after a local process regenerates it. See [Dashboard snapshots](#dashboard-snapshots) and [Integrations and local forwarding](#integrations-and-local-forwarding) for all options.
+
 ---
 
 ## Build from source
@@ -391,6 +415,9 @@ Available subcommands:
 | `replay` | Deterministic offline analysis of a `.pcap`/`.pcapng` capture |
 | `baseline-diff` | Compare two baseline JSON files |
 | `query` | Query or export alerts from the SQLite history database |
+| `dashboard` | Generate a static, self-refreshing local HTML snapshot from SQLite and/or JSONL alerts |
+| `export` | Export alerts from SQLite and/or JSONL as JSONL, CEF, LEEF, or Splunk records |
+| `forward` | Forward alerts to a local file or a local AF_UNIX syslog socket |
 | `scenario` | Generate deterministic offline pcap scenarios for testing and documentation |
 | `benchmark` | Measure alerts from benign offline captures against an alert budget |
 | `regression` | Run an offline suite of golden alert and rule-count regression cases |
@@ -399,7 +426,7 @@ Available subcommands:
 
 ### Common options
 
-These are accepted by `learn`, `monitor`, `replay`, `baseline-diff`, and `query`. `scenario`, `benchmark`, and `regression` are standalone file-only modes: they do not use the runtime configuration, interfaces, or sandbox options below, but they do accept the verbosity flags; see [Scenario generator](#scenario-generator) and [Validation suite](#validation-suite).
+These are accepted by `learn`, `monitor`, `replay`, `baseline-diff`, and `query`. `scenario`, `benchmark`, `regression`, `dashboard`, `export`, and `forward` are standalone file-only modes: they do not use the runtime configuration, interfaces, or sandbox options below, but they do accept the verbosity flags; see [Scenario generator](#scenario-generator), [Validation suite](#validation-suite), [Dashboard snapshots](#dashboard-snapshots), and [Integrations and local forwarding](#integrations-and-local-forwarding). The `--forward-*` options below are added only to `monitor` and `replay`, where they take effect at startup; other subcommands reject them.
 
 | Option | Meaning |
 |---|---|
@@ -422,6 +449,9 @@ These are accepted by `learn`, `monitor`, `replay`, `baseline-diff`, and `query`
 | `--history` | Enable persistence to the configured `database:` path (or `--db`). |
 | `--history-max-rows N` | Maximum retained alert rows; oldest rows are pruned. Must be greater than zero. |
 | `--sandbox` | Install the opt-in libseccomp syscall sandbox before processing starts. |
+| `--forward-file PATH` | Also forward emitted alerts to this local file on `monitor`/`replay`; startup-only. |
+| `--forward-syslog PATH` | Also forward emitted alerts to this local AF_UNIX datagram socket on `monitor`/`replay`; startup-only. |
+| `--forward-format FORMAT` | Record format for live forwarding: `jsonl`, `cef`, `leef`, or `splunk`. |
 | `-v, --verbose` | Increase log verbosity; repeatable. |
 | `-q, --quiet` | Reduce log verbosity to warnings and errors. |
 | `--dry-run` | Validate configuration and exit; opens no interfaces. |
@@ -445,6 +475,18 @@ These are accepted by `learn`, `monitor`, `replay`, `baseline-diff`, and `query`
 | `query` | `--output PATH` | Write results to a file, or `-` for stdout. |
 | `query` | `--json` | Emit versioned JSON Lines records. |
 | `query` | `--count` | Print only the number of matching alerts. |
+| `dashboard`, `export`, `forward` | `--db PATH` / `--jsonl PATH` | Alert sources; each is repeatable, and at least one is required. |
+| `dashboard`, `export`, `forward` | `--rule ID`, `--severity LEVEL`, `--bssid MAC`, `--ssid SSID`, `--since MS`, `--until MS` | Same combinable filters as `query`. |
+| `dashboard`, `export`, `forward` | `--limit N` | Keep only the newest alerts after merging/dedup; default 1000. |
+| `dashboard` | `--output HTML` | HTML output path. Required. |
+| `dashboard` | `--title TEXT` | Dashboard title. |
+| `dashboard` | `--refresh-seconds N` | Browser reload interval in seconds; default 30, `0` disables. |
+| `export` | `--format FORMAT` | `jsonl` (default), `cef`, `leef`, or `splunk`. |
+| `export` | `--output PATH` | File output path, or `-` for stdout. Required. |
+| `forward` | `--target TARGET` | `file` (default) or `syslog`. |
+| `forward` | `--format FORMAT` | `jsonl` (default), `cef`, `leef`, or `splunk`. |
+| `forward` | `--output PATH` | File target output, or `-` for stdout; required with `--target file`. |
+| `forward` | `--socket AF_UNIX_PATH` | Local syslog socket; required with `--target syslog`. |
 | `scenario` | `--list` | List all scenario names and exit. |
 | `scenario` | `--name NAME` | Scenario to generate. Required unless `--list` is used. |
 | `scenario` | `--output-dir DIR` | Directory for the generated pcap, baseline, and manifest. Required. |
@@ -507,6 +549,28 @@ Export the last 100 high/critical alerts as JSONL:
 ./build/Release/notevilwifianymore query \
   --db /tmp/alerts.sqlite --limit 100 --severity HIGH --json \
   --output /tmp/high-alerts.jsonl
+```
+
+Build a local HTML report from JSONL and filter it:
+
+```bash
+./build/Release/notevilwifianymore dashboard \
+  --jsonl /var/log/notevilwifianymore/alerts.jsonl \
+  --severity HIGH --since 1700000000000 \
+  --title 'Lab WIDS' --refresh-seconds 30 \
+  --output /tmp/newa-dashboard.html
+```
+
+Export and forward deterministically without a network client:
+
+```bash
+./build/Release/notevilwifianymore export \
+  --jsonl /tmp/high-alerts.jsonl --format splunk \
+  --output /tmp/high-alerts.log
+
+./build/Release/notevilwifianymore forward \
+  --jsonl /tmp/high-alerts.jsonl --target file \
+  --format jsonl --output - > /tmp/forwarded.jsonl
 ```
 
 Generate a deterministic mixed-attack capture:
@@ -905,6 +969,50 @@ All filter values are bound as SQLite parameters rather than interpolated into S
 
 ---
 
+## Dashboard snapshots
+
+Phase 4 adds a `dashboard` subcommand that writes one **static, self-contained HTML file**. It reads one or more `--db` SQLite history files and/or `--jsonl` alert files, applies the same combinable filters as `query` (`--rule`, `--severity`, `--bssid`, `--ssid`, `--since`, `--until`), merges and deduplicates by alert ID, and keeps the newest `--limit` alerts (default 1000). `--output <html>` is required; `--title` and `--refresh-seconds` (default 30, `0` disables) are optional.
+
+```bash
+./build/Release/notevilwifianymore dashboard \
+  --db /var/lib/notevilwifianymore/history.sqlite \
+  --jsonl /var/log/notevilwifianymore/alerts.jsonl \
+  --rule ET-001 --severity HIGH \
+  --limit 500 --title 'Lab WIDS' --refresh-seconds 60 \
+  --output /tmp/newa-dashboard.html
+```
+
+The HTML contains embedded JSON in `<script id="newa-data" type="application/json">`, plus inline CSS and JS. There are no external URLs, scripts, fonts, or network calls: opening the file is enough. The `<meta http-equiv="refresh">` tag makes the browser reload the local file, so "live" views are snapshots regenerated by a separate local process (for example, a cron job or service unit) writing the same path. The dashboard never opens a listening socket.
+
+The embedded snapshot uses dashboard schema `1`: `schema_version`, `title`, `generated_at`, `refresh_seconds`, `source_count`, `severity_counts`, `alerts` (schema `1.0` alert objects with an added `timestamp_iso`), `access_points`, and `timeline`. The page renders KPI cards, a severity distribution, an AP activity table with bars, timeline buckets, and a filterable alert history. All embedded user text is HTML- and JSON-escaped. Output files are written atomically with mode `0600`.
+
+This is a file-only mode: `dashboard` skips config discovery, signal handlers, sandbox setup, and the live banner. See [docs/SCHEMA.md](docs/SCHEMA.md#dashboard-snapshot-schema-1).
+
+---
+
+## Integrations and local forwarding
+
+Phase 5 adds two file-only subcommands for moving the same versioned alert records into local tooling:
+
+- `export` reads `--db`/`--jsonl`, applies the shared filters and `--limit`, and writes `--format jsonl|cef|leef|splunk` (default `jsonl`) to `--output PATH` or `-` for stdout.
+- `forward` reads the same sources, filters, and limit, then sends records to `--target file` (with `--output PATH|-`) or `--target syslog` (with `--socket AF_UNIX_PATH`). The default target is `file`.
+
+```bash
+./build/Release/notevilwifianymore export \
+  --db /var/lib/notevilwifianymore/history.sqlite \
+  --severity HIGH --format cef --output /tmp/high-alerts.cef
+
+./build/Release/notevilwifianymore forward \
+  --jsonl /tmp/high-alerts.jsonl \
+  --target syslog --socket /run/newa/syslog.sock --format leef
+```
+
+JSONL records are byte-identical to `Alert::to_json_line()`. CEF, LEEF, and Splunk are deterministic local encodings of the same alert schema `1.0` fields; they are not new alert schemas. Syslog records add `<PRI>` framing (local0 facility, severity mapped from the alert level) and are sent as AF_UNIX `SOCK_DGRAM` datagrams. Exported and forwarded files are created with mode `0600`. There is no HTTP, webhook, DNS, `AF_INET`, or `AF_INET6` egress.
+
+`monitor` and `replay` can enable the same sinks at runtime with startup-only `--forward-file`, `--forward-syslog`, and `--forward-format`. A `SIGHUP` reload does not rebuild those forwarding sinks; restart the process to change their paths, socket, or format. Both integration subcommands skip config discovery, signal handlers, sandbox setup, and the live banner. See [docs/SCHEMA.md](docs/SCHEMA.md#integration-record-formats).
+
+---
+
 ## Scenario generator
 
 Phase 3B adds an offline generator for repeatable test captures. It writes files only: it does not open a radio, call `pcap_open_live()`, touch nl80211, inject frames, replay traffic onto a channel, or transmit in any way. Timestamps come only from `--start-us`; no wall clock or randomness is used. Re-running the same name and start timestamp produces byte-identical files.
@@ -1210,6 +1318,13 @@ ChannelHopper thread        parse_frame()
                          AlertSinkAdapter -> IOutput
                               |                 |
                          ConsoleOutput      JsonlOutput
+                              |
+                         AlertForwarder (optional)
+                              |-- local file
+                              `-- local AF_UNIX syslog
+
+Offline history/JSONL alerts --+--> dashboard -> self-contained HTML file
+                              `--> export/forward -> local records or AF_UNIX syslog
 ```
 
 `make_frame_event()` pseudonymizes client addresses before detectors see the frame; BSSIDs and group addresses remain readable. The optional `EvidenceRing` records the original captured bytes separately, before parsing, only while evidence is enabled.
@@ -1247,7 +1362,7 @@ Each detector declares its `IDetector` interface in a small header and implement
 
 ### One-sentence model
 
-Everything is a stream of observed bytes: capture threads read frames, parsers turn bytes into structured facts, the baseline says what "normal" looks like, thirteen rules compare facts with the baseline, and the alert layer decides what deserves a human's attention. The only bytes the process writes are logs, baselines, alert records, optional evidence copies of already-captured frames, and local SQLite rows.
+Everything is a stream of observed bytes: capture threads read frames, parsers turn bytes into structured facts, the baseline says what "normal" looks like, thirteen rules compare facts with the baseline, and the alert layer decides what deserves a human's attention. The only bytes the process writes are logs, baselines, alert records, optional evidence copies of already-captured frames, local SQLite rows, self-contained HTML snapshots, and local integration records.
 
 ### Source map
 
@@ -1258,7 +1373,9 @@ Everything is a stream of observed bytes: capture threads read frames, parsers t
 | `src/capture/` | libpcap readers and `nl80211` channel hopping |
 | `src/baseline/` | Learned AP model, JSON persistence, indexed view, TSF clock estimation |
 | `src/detect/` | One file per ET/DA rule plus registration and shared context |
-| `src/alert/` | Alert IDs, rule overrides, dedup/cooldown/rate limiting, evidence ring |
+| `src/alert/` | Alert IDs, rule overrides, dedup/cooldown/rate limiting, evidence ring, strict alert decoder and shared alert source loading |
+| `src/dashboard/` | Static HTML snapshot generation with embedded schema-`1` data |
+| `src/integrations/` | Deterministic export formats, local file/AF_UNIX forwarding, and live forwarder sink |
 | `src/trust/` | Explainable passive trust scoring |
 | `src/db/` | SQLite history writes and read-only query/export |
 | `src/output/` | Human console rendering and JSON Lines |
@@ -1308,6 +1425,9 @@ Counters for generated, emitted, deduplicated, cooled-down, rate-limited, severi
 | Alert JSON line | `1.0` | Versioned alert fields, including `trust_score` and `evidence_ref` |
 | Baseline JSON | `1.0` | Learned APs, frequencies, security, fingerprints, RSSI range, TSF clock data |
 | SQLite history | `1` | Only the already-defined alert fields, with metadata recording both schema versions |
+| Dashboard snapshot | `1` | Embedded JSON in a self-contained HTML file; alert records remain schema `1.0` |
+| Integration records | `jsonl`, `cef`, `leef`, `splunk` | Deterministic local encodings of alert schema `1.0` fields; no new alert fields |
+| Local syslog framing | `<PRI>` + record | AF_UNIX datagram records only; local0 facility with severity mapped from the alert level |
 | Scenario manifest | `1` | Generated scenario artefacts and target rules |
 | Validation suite manifest | `1` | Offline cases, capture paths, expectations, and golden alert files |
 | Evidence pcap | classic pcap | Original captured bytes, written only when explicitly enabled |
@@ -1379,6 +1499,7 @@ Security classification understands PSK/EAP/SAE/OWE AKM suites and PMF capabilit
 - Evidence is off by default. When enabled, it is bounded by `frame_capacity`, `max_alerts`, and `max_bytes`; older artefacts are deleted first.
 - `evidence_ref` is empty when evidence is disabled or no buffered frames match the alert link type. `trust_score` is always populated by `Pipeline` and explained in `explanation`.
 - The optional SQLite history database contains only the existing alert fields, including pseudonymous client addresses under the default privacy settings. It is created with mode `0600` and should live in a restricted directory.
+- Dashboard HTML and exported/forwarded record files contain the same alert fields, so protect them like JSONL logs. Dashboard and export output files are created with mode `0600`; the dashboard makes no network calls and the integrations have no external egress.
 - Capture files are read by `replay`; the only pcap files written by the application are opt-in evidence artefacts.
 
 Suggested hardening:
@@ -1429,6 +1550,7 @@ Notes:
 - If you do not want privilege drop, remove the `NEWA_DROP_*` lines.
 - Remove `NEWA_SANDBOX=1` only if your kernel lacks seccomp/`TSYNC` support; a failed explicit sandbox request is fatal by design.
 - Use `--syslog` or `log_file:` for operational logs; keep JSONL separate for machine parsing.
+- Add `--forward-file /var/log/notevilwifianymore/alerts.cef --forward-format cef` or `--forward-syslog /run/newa/syslog.sock` to `ExecStart` for local forwarding. These sinks are startup-only and are not rebuilt by `SIGHUP`; restart to change them.
 - Send `SIGHUP` to reload validated configuration without restarting. Invalid configs are rejected and the running pipeline is left unchanged.
 - If evidence is enabled, create and protect the evidence directory before starting the service.
 
@@ -1442,7 +1564,7 @@ Run the full suite:
 ctest --test-dir build/Release --output-on-failure
 ```
 
-Expected result in the verified build: **95/95 CTest tests passed** (94 GoogleTest cases plus the packaging `unittest` suite).
+Expected result in the verified build: **107/107 CTest tests passed** (106 GoogleTest cases plus the packaging `unittest` suite). Phase 4 added 4 dashboard cases and Phase 5 added 8 alert-I/O/integration cases; the previous expected count was 95/95 (94 + 1).
 
 The packaging suite can also be run directly:
 
@@ -1453,7 +1575,7 @@ NEWA_REPO_ROOT="$PWD" NEWA_RELEASE_SCRIPT="$PWD/tools/release_artifacts.py" \
 
 It checks deterministic archive rebuilds, tar metadata normalization, checksum tampering, unsafe checksum filenames, `SOURCE_DATE_EPOCH` precedence, and `PKGBUILD`/`.SRCINFO` consistency.
 
-CI runs the same suite on GCC/Clang Debug/Release builds, then runs ASan, UBSan, TSan, coverage, sandboxed CLI smoke checks, and a packaging/install smoke job. See [docs/RELEASING.md](docs/RELEASING.md#ci-workflow) for details.
+CI runs the same suite on GCC/Clang Debug/Release builds, then runs ASan, UBSan, TSan, coverage, sandboxed CLI smoke checks, dashboard/integration smoke checks, and a packaging/install smoke job. See [docs/RELEASING.md](docs/RELEASING.md#ci-workflow) for details.
 
 The suite includes a real `tests/fixtures/sample.pcap` capture (radiotap link type, 67 frames) with two golden files:
 
@@ -1478,7 +1600,7 @@ NEWA_UPDATE_VALIDATION_GOLDEN=1 ./build/Release/newa_tests \
 
 `tests/fixtures/generate_validation_fixtures.py` regenerates the deterministic validation captures, office baseline, and suite manifest. It leaves golden JSONL files for the C++ test to refresh so alert IDs and exact JSON lines always come from the current detector output.
 
-Smoke checks:
+Smoke checks (the JSONL fixture is a real alert-JSONL file; `tests/fixtures/alerts.json` is a pretty-printed golden array and is not a valid `--jsonl` input):
 
 ```bash
 ./build/Release/notevilwifianymore --version
@@ -1492,6 +1614,15 @@ Smoke checks:
   --read tests/fixtures/benign-office.pcap --max-alerts 0
 ./build/Release/notevilwifianymore regression \
   --suite tests/fixtures/validation-suite.json
+./build/Release/notevilwifianymore dashboard \
+  --jsonl tests/fixtures/attack-regression-alerts.jsonl \
+  --output /tmp/newa-smoke/dashboard.html
+./build/Release/notevilwifianymore export \
+  --jsonl tests/fixtures/attack-regression-alerts.jsonl \
+  --format cef --output /tmp/newa-smoke/alerts.cef
+./build/Release/notevilwifianymore forward \
+  --jsonl tests/fixtures/attack-regression-alerts.jsonl \
+  --target file --output /tmp/newa-smoke/forwarded.jsonl
 ```
 
 Expected version output:
@@ -1500,7 +1631,7 @@ Expected version output:
 notEvilWifianymore 0.1.0 (passive 802.11 WIDS)
 ```
 
-The test suite covers radiotap alignment and extended bitmaps, 802.11 header/fixed-body parsing, IE/security fingerprinting (including real big-endian RSN AKM selectors), all 13 detectors, baseline save/load/indexing/clock estimation, alert dedup/cooldown/rate limiting, YAML/environment/CLI precedence, rule overrides, case-insensitive severities, privacy pseudonyms, explainable trust scoring, bounded evidence pcap artefacts, stderr console routing, mode-specific validation, SQLite insert/query/count/prune, read-only and schema-error handling, bounded sinks, history config/CLI options, sandbox config/CLI options, opt-in enforcement in a child process, an end-to-end pcap golden replay, deterministic scenario generation, generated baseline/manifest validation, benign zero-alert replay, mixed-scenario replay across all documented rules, offline benchmark budgets, timestamp-merged multi-adapter replay, validation suite schema rejection, and exact golden validation alerts including drift detection.
+The test suite covers radiotap alignment and extended bitmaps, 802.11 header/fixed-body parsing, IE/security fingerprinting (including real big-endian RSN AKM selectors), all 13 detectors, baseline save/load/indexing/clock estimation, alert dedup/cooldown/rate limiting, YAML/environment/CLI precedence, rule overrides, case-insensitive severities, privacy pseudonyms, explainable trust scoring, bounded evidence pcap artefacts, stderr console routing, mode-specific validation, SQLite insert/query/count/prune, read-only and schema-error handling, bounded sinks, history config/CLI options, sandbox config/CLI options, opt-in enforcement in a child process, an end-to-end pcap golden replay, deterministic scenario generation, generated baseline/manifest validation, benign zero-alert replay, mixed-scenario replay across all documented rules, offline benchmark budgets, timestamp-merged multi-adapter replay, validation suite schema rejection, and exact golden validation alerts including drift detection, strict alert-JSON decoding and deduplication/sorting across sources, deterministic CEF/LEEF/Splunk encodings, local file and AF_UNIX forwarding, dashboard CLI parsing, embedded snapshot generation, HTML/JSON escaping, and `0600` output permissions.
 
 ---
 
@@ -1541,11 +1672,11 @@ capsh --print | grep -E 'cap_net_(raw|admin)'
 
 **Can it crack Wi-Fi passwords or read payloads?** No. It never handles credentials and has no data-payload parser. The optional evidence pcap contains raw captured bytes, but nothing decodes their contents.
 
-**Do I need root?** Live capture and channel control need root or equivalent Linux capabilities. The process can drop privileges after opening handles, and the optional seccomp sandbox can then lock it down. `replay`, `baseline-diff`, and `query` do not need radio privileges.
+**Do I need root?** Live capture and channel control need root or equivalent Linux capabilities. The process can drop privileges after opening handles, and the optional seccomp sandbox can then lock it down. `replay`, `baseline-diff`, `query`, `dashboard`, `export`, and `forward` do not need radio privileges.
 
 **Does it work on Windows or macOS?** No. It is Linux-focused because it depends on libpcap, `nl80211`, and libseccomp.
 
-**Do I need an internet connection?** Not after dependencies are installed. There is no cloud service, account, telemetry, or external reputation lookup.
+**Do I need an internet connection?** Not after dependencies are installed. There is no cloud service, account, telemetry, external reputation lookup, webhook, or HTTP egress. Local AF_UNIX syslog forwarding is the only socket-based output and never leaves the host.
 
 **Why do I see no alerts?** Check that the adapter is in monitor mode, you are listening on the right band/channel, the baseline contains your own SSIDs, and thresholds are not too high. Run `--dry-run`, then replay a saved capture to separate radio problems from detection problems.
 
@@ -1553,7 +1684,7 @@ capsh --print | grep -E 'cap_net_(raw|admin)'
 
 **What is in an evidence pcap?** Original captured frames from a bounded ring, referenced by an alert. Because those bytes may include data frames, keep the directory restricted. Evidence is off by default.
 
-**Does `SIGHUP` reload everything?** No. It reloads validated detector, alert, privacy, rule, and evidence settings. Interfaces, capture handles, hopper settings, JSONL destination, SQLite history, privilege drop, and seccomp state require a restart.
+**Does `SIGHUP` reload everything?** No. It reloads validated detector, alert, privacy, rule, and evidence settings. Interfaces, capture handles, hopper settings, JSONL destination, SQLite history, runtime forwarding sinks, privilege drop, and seccomp state require a restart.
 
 **What if the sandbox blocks something?** If you enabled the sandbox, installation is fail-closed and denied calls return `EPERM`. Investigate with `strace -f`, report the syscall, and do not widen the fixed profile locally without review. See [Sandbox](#sandbox).
 
@@ -1567,7 +1698,7 @@ capsh --print | grep -E 'cap_net_(raw|admin)'
 
 **Can I monitor multiple adapters?** Yes. Repeat `-i`, or list several `interfaces:` in YAML. Each interface gets its own capture ring and optional evidence ring.
 
-**Is there a dashboard or SIEM connector?** Not yet. Current outputs are console, JSON Lines, and local SQLite. Future work is file-first and remains passive.
+**Is there a dashboard or SIEM connector?** There is a file-only dashboard: `dashboard` writes a self-contained HTML snapshot with embedded JSON, inline CSS/JS, and a browser reload interval; it does not run a server. For SIEM-style pipelines, `export` writes JSONL/CEF/LEEF/Splunk records and `forward` targets a local file or an AF_UNIX syslog socket. There are no HTTP, webhook, or network egress connectors, and no TX path.
 
 **Where do I report a bug or a vulnerability?** Use the issue forms for bugs and questions. Report vulnerabilities privately through [SECURITY.md](SECURITY.md), never in a public issue.
 
@@ -1598,6 +1729,9 @@ capsh --print | grep -E 'cap_net_(raw|admin)'
 | Validation suite | A manifest of offline captures, baselines, expectations, and golden alert files. |
 | Multi-adapter merge | Deterministic timestamp ordering of several capture files to test multi-radio analysis without opening radios. |
 | SQLite history | An optional local database of emitted alerts; it stores no payloads or credentials. |
+| Dashboard snapshot | A self-contained local HTML file with embedded JSON and inline CSS/JS; the browser reloads the file for a fresh view. |
+| Integration record | A deterministic encoding of an alert as JSONL, CEF, LEEF, or Splunk text for local tooling. |
+| Local syslog forwarding | Alert records sent as `<PRI>`-framed AF_UNIX datagrams; no network socket or DNS is used. |
 | Seccomp | A Linux syscall filter used here as an opt-in, fixed allowlist after privileged setup. |
 | Severity | Operator priority of an alert: `INFO`, `LOW`, `MEDIUM`, `HIGH`, or `CRITICAL`. |
 | Confidence | The heuristic's stated strength for a rule match, from `0.0` to `1.0`. |
@@ -1609,13 +1743,13 @@ capsh --print | grep -E 'cap_net_(raw|admin)'
 
 ## Roadmap
 
-Phase 3D adds AUR packaging, reproducible release archives, and checksum verification without changing the passive detection core. Later phases are expected to add:
+Phase 5 adds file-only alert integrations and startup-only live forwarding on top of the Phase 4 HTML dashboard, without changing the passive detection core. Later phases are expected to add:
 
 - Additional operator-supplied, redacted regression captures and scenario variants.
-- Web dashboard / SIEM adapter.
 - Packaging for additional distributions and service units/man pages.
+- Further local-only export formats or log shipper adapters driven by operator demand.
 
-Non-goals remain constant: no TX, no injection, no credential recovery, no offensive tooling.
+Non-goals remain constant: no TX, no injection, no credential recovery, no offensive tooling, no dashboard server, and no external network egress.
 
 ---
 
@@ -1630,9 +1764,14 @@ Non-goals remain constant: no TX, no injection, no credential recovery, no offen
 | Alert ID prefix | `newa-` |
 | Alert schema version | `1.0` |
 | Baseline schema version | `1.0` |
+| History schema version | `1` |
+| Dashboard snapshot schema | `1` |
+| Integration format names | `jsonl`, `cef`, `leef`, `splunk` |
+| Local syslog framing | `<PRI>` + selected record, AF_UNIX `SOCK_DGRAM` |
+| Scenario manifest schema | `1` |
 | Validation suite manifest schema | `1` |
 
-Keeping these names consistent makes logs, dashboards, packages, and detector IDs easy to correlate.
+Keeping these names consistent makes logs, dashboards, packages, and detector IDs easy to correlate. All dashboards and integration records still carry alert schema `1.0` fields with unchanged key order.
 
 ---
 

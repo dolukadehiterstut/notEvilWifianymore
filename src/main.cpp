@@ -17,6 +17,7 @@
 #include <pcap.h>
 #include <sys/stat.h>
 
+#include "newa/alert/alert_io.hpp"
 #include "newa/app/cli.hpp"
 #include "newa/app/pipeline.hpp"
 #include "newa/baseline/baseline.hpp"
@@ -26,8 +27,10 @@
 #include "newa/core/privileges.hpp"
 #include "newa/core/seccomp.hpp"
 #include "newa/core/time.hpp"
+#include "newa/dashboard/dashboard.hpp"
 #include "newa/db/sqlite_history.hpp"
 #include "newa/db/sqlite_sink.hpp"
+#include "newa/integrations/integrations.hpp"
 #include "newa/output/console.hpp"
 #include "newa/output/jsonl.hpp"
 #include "newa/parse/frame.hpp"
@@ -38,6 +41,12 @@ namespace {
 
 std::atomic<bool> g_stop{false};
 std::atomic<bool> g_reload{false};
+
+void set_error(std::string* error, std::string message) {
+  if (error != nullptr) {
+    *error = std::move(message);
+  }
+}
 
 void handle_signal(int) noexcept {
   g_stop.store(true, std::memory_order_relaxed);
@@ -87,6 +96,48 @@ newa::EvidenceConfig to_evidence_config(const newa::Config& config) {
     result.directory = config.evidence_dir;
   }
   return result;
+}
+
+newa::AlertSourceOptions to_source_options(const newa::CliOptions& options) {
+  newa::AlertSourceOptions source;
+  source.databases = options.source_databases;
+  source.jsonl_paths = options.source_jsonl;
+  source.max_alerts = options.source_limit;
+  source.filter.rules = options.query_rules;
+  source.filter.bssid = options.query_bssid;
+  source.filter.ssid = options.query_ssid;
+  source.filter.since_ms = options.query_since_ms;
+  source.filter.until_ms = options.query_until_ms;
+  if (!options.query_severity_text.empty()) {
+    (void)newa::severity_from_string(options.query_severity_text, source.filter.severity);
+    source.filter.has_severity = true;
+  }
+  return source;
+}
+
+std::shared_ptr<newa::integrations::AlertForwarder> make_live_forwarder(
+    const newa::CliOptions& options, std::string* error) {
+  if (options.live_forward_file.empty() && options.live_forward_socket.empty()) {
+    return {};
+  }
+  newa::integrations::ExportFormat format = newa::integrations::ExportFormat::Jsonl;
+  if (!newa::integrations::parse_format(options.live_forward_format, format, error)) {
+    return {};
+  }
+  newa::integrations::ForwarderOptions forwarder_options;
+  forwarder_options.format = format;
+  forwarder_options.file_path = options.live_forward_file;
+  forwarder_options.syslog_socket = options.live_forward_socket;
+  return newa::integrations::make_alert_forwarder(forwarder_options, error);
+}
+
+void log_forwarder_stats(const newa::integrations::AlertForwarder& forwarder) {
+  const newa::integrations::ForwarderStats stats = forwarder.stats();
+  newa::log_info("forwarding: {} file record(s), {} syslog record(s), {} failure(s)",
+                 stats.file_records, stats.syslog_records, stats.failures);
+  if (!stats.last_error.empty()) {
+    newa::log_warn("forwarding warning: {}", stats.last_error);
+  }
 }
 
 std::vector<std::uint16_t> resolve_frequencies(const newa::Config& config) {
@@ -290,6 +341,14 @@ int run_monitor(const newa::CliOptions& options) {
     pipeline.alerts().add_sink(std::move(sink));
     newa::log_info("alert history enabled at {}", options.config.database_path);
   }
+  auto forwarder = make_live_forwarder(options, &error);
+  if (forwarder == nullptr && !error.empty()) {
+    newa::log_error("{}", error);
+    return 1;
+  }
+  if (forwarder != nullptr) {
+    pipeline.alerts().add_sink(forwarder);
+  }
 
   newa::CaptureManager capture(to_capture_config(options.config));
   capture.open();
@@ -348,6 +407,13 @@ int run_monitor(const newa::CliOptions& options) {
   capture.stop();
   hopper.stop();
   console->flush();
+  if (forwarder != nullptr) {
+    std::string flush_error;
+    if (!forwarder->flush(&flush_error)) {
+      newa::log_error("{}", flush_error);
+    }
+    log_forwarder_stats(*forwarder);
+  }
   return 0;
 }
 
@@ -376,6 +442,14 @@ int run_replay(const newa::CliOptions& options) {
     }
     pipeline.alerts().add_sink(std::move(sink));
     newa::log_info("alert history enabled at {}", options.config.database_path);
+  }
+  auto forwarder = make_live_forwarder(options, &error);
+  if (forwarder == nullptr && !error.empty()) {
+    newa::log_error("{}", error);
+    return 1;
+  }
+  if (forwarder != nullptr) {
+    pipeline.alerts().add_sink(forwarder);
   }
 
   char error_buffer[PCAP_ERRBUF_SIZE]{};
@@ -425,6 +499,13 @@ int run_replay(const newa::CliOptions& options) {
     pipeline.tick(meta.timestamp_us / 1000U);
   }
   console->flush();
+  if (forwarder != nullptr) {
+    std::string flush_error;
+    if (!forwarder->flush(&flush_error)) {
+      newa::log_error("{}", flush_error);
+    }
+    log_forwarder_stats(*forwarder);
+  }
   const auto counters = pipeline.alerts().counters();
   human_stream(options) << "Replay complete: " << frames << " frames parsed, " << malformed
                         << " malformed, " << counters.emitted << " alerts emitted, "
@@ -595,6 +676,130 @@ int run_query(const newa::CliOptions& options) {
   return 0;
 }
 
+int run_dashboard(const newa::CliOptions& options) {
+  newa::dashboard::Options dashboard;
+  dashboard.databases = options.source_databases;
+  dashboard.jsonl_paths = options.source_jsonl;
+  dashboard.output_path = options.dashboard_output;
+  dashboard.title = options.dashboard_title;
+  dashboard.max_alerts = options.source_limit;
+  dashboard.refresh_seconds = options.dashboard_refresh_seconds;
+
+  newa::dashboard::Result result;
+  std::string error;
+  if (!newa::dashboard::generate(dashboard, result, &error)) {
+    newa::log_error("dashboard generation failed: {}", error);
+    return 1;
+  }
+  std::cout << "Dashboard written to " << result.output_path << " (" << result.alerts
+            << " alerts, " << result.access_points << " access points, "
+            << result.timeline_buckets << " timeline buckets)\n";
+  return 0;
+}
+
+bool write_export(const std::string& path, const std::vector<newa::Alert>& alerts,
+                  newa::integrations::ExportFormat format, std::string* error) {
+  auto emit = [&](std::ostream& out) {
+    for (const newa::Alert& alert : alerts) {
+      out << newa::integrations::format_alert(alert, format);
+    }
+    out.flush();
+    return static_cast<bool>(out);
+  };
+  if (path == "-") {
+    if (!emit(std::cout)) {
+      set_error(error, "cannot write export to stdout");
+      return false;
+    }
+    return true;
+  }
+
+  std::error_code ec;
+  const std::filesystem::path parent = std::filesystem::path(path).parent_path();
+  if (!parent.empty() && !std::filesystem::create_directories(parent, ec) && ec) {
+    set_error(error, "cannot create export directory: " + parent.string());
+    return false;
+  }
+  std::ofstream output(path, std::ios::binary | std::ios::trunc);
+  if (!output) {
+    set_error(error, "cannot open export output: " + path);
+    return false;
+  }
+  if (!emit(output)) {
+    set_error(error, "cannot write export output: " + path);
+    return false;
+  }
+  if (::chmod(path.c_str(), static_cast<mode_t>(0600)) != 0) {
+    set_error(error, "cannot restrict export output permissions: " + path);
+    return false;
+  }
+  return true;
+}
+
+int run_export(const newa::CliOptions& options) {
+  std::string error;
+  const newa::AlertSourceOptions source = to_source_options(options);
+  std::vector<newa::Alert> alerts;
+  if (!newa::load_alerts(source, alerts, &error)) {
+    newa::log_error("export failed: {}", error);
+    return 1;
+  }
+  newa::integrations::ExportFormat format = newa::integrations::ExportFormat::Jsonl;
+  if (!newa::integrations::parse_format(options.export_format, format, &error)) {
+    newa::log_error("{}", error);
+    return 1;
+  }
+  if (!write_export(options.export_output, alerts, format, &error)) {
+    newa::log_error("{}", error);
+    return 1;
+  }
+  std::cerr << "Exported " << alerts.size() << " alert(s) as "
+            << newa::integrations::to_string(format) << " to " << options.export_output << '\n';
+  return 0;
+}
+
+int run_forward(const newa::CliOptions& options) {
+  std::string error;
+  const newa::AlertSourceOptions source = to_source_options(options);
+  std::vector<newa::Alert> alerts;
+  if (!newa::load_alerts(source, alerts, &error)) {
+    newa::log_error("forward failed: {}", error);
+    return 1;
+  }
+  newa::integrations::ExportFormat format = newa::integrations::ExportFormat::Jsonl;
+  if (!newa::integrations::parse_format(options.forward_format, format, &error)) {
+    newa::log_error("{}", error);
+    return 1;
+  }
+  newa::integrations::ForwarderOptions forwarder_options;
+  forwarder_options.format = format;
+  if (options.forward_target == "syslog") {
+    forwarder_options.syslog_socket = options.forward_socket;
+  } else {
+    forwarder_options.file_path = options.export_output;
+  }
+  auto forwarder = newa::integrations::make_alert_forwarder(forwarder_options, &error);
+  if (forwarder == nullptr) {
+    newa::log_error("{}", error);
+    return 1;
+  }
+  for (const newa::Alert& alert : alerts) {
+    forwarder->on_alert(alert);
+  }
+  if (!forwarder->flush(&error)) {
+    newa::log_error("{}", error);
+    return 1;
+  }
+  const newa::integrations::ForwarderStats stats = forwarder->stats();
+  std::cerr << "Forwarded " << alerts.size() << " alert(s): " << stats.file_records
+            << " file, " << stats.syslog_records << " syslog, " << stats.failures
+            << " failure(s)\n";
+  if (!stats.last_error.empty()) {
+    newa::log_warn("{}", stats.last_error);
+  }
+  return stats.failures == 0U ? 0 : 1;
+}
+
 int run_benchmark(const newa::CliOptions& options) {
   std::vector<newa::validation::CaptureInput> captures;
   captures.reserve(options.validation_captures.size());
@@ -674,8 +879,18 @@ int main(int argc, char* argv[]) {
   newa::Log::initialize(log_config);
 
   try {
-    // Scenario, benchmark and regression are file-only modes. They must not
-    // inherit config discovery, sandbox setup, signal handlers, or the banner.
+    // Dashboard, export, forward, scenario, benchmark and regression are
+    // file-only modes. They must not inherit config discovery, sandbox setup,
+    // signal handlers, or the banner.
+    if (options.mode == newa::CliOptions::Mode::Dashboard) {
+      return run_dashboard(options);
+    }
+    if (options.mode == newa::CliOptions::Mode::Export) {
+      return run_export(options);
+    }
+    if (options.mode == newa::CliOptions::Mode::Forward) {
+      return run_forward(options);
+    }
     if (options.mode == newa::CliOptions::Mode::Scenario) {
       return run_scenario(options);
     }
@@ -727,6 +942,12 @@ int main(int argc, char* argv[]) {
         return run_baseline_diff(options);
       case newa::CliOptions::Mode::Query:
         return run_query(options);
+      case newa::CliOptions::Mode::Dashboard:
+        return run_dashboard(options);
+      case newa::CliOptions::Mode::Export:
+        return run_export(options);
+      case newa::CliOptions::Mode::Forward:
+        return run_forward(options);
       case newa::CliOptions::Mode::Scenario:
         return run_scenario(options);
       case newa::CliOptions::Mode::Benchmark:

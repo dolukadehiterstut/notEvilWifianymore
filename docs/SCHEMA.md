@@ -2,7 +2,23 @@
 
 ## Alert JSON Lines schema `1.0`
 
-The alert schema version remains `"1.0"` in Phase 2A and Phase 2B. No alert fields were added, removed, or renamed. Phase 2A populated two fields that already existed: `trust_score` and `evidence_ref`. Phase 2B stores those same fields in SQLite without changing this schema.
+The alert schema version remains `"1.0"` in Phase 2A, Phase 2B, Phase 4, and Phase 5. No alert fields were added, removed, or renamed, and key order is unchanged. Phase 2A populated two fields that already existed: `trust_score` and `evidence_ref`. Phase 2B stores those same fields in SQLite without changing this schema. Phase 4 embeds the same records in a dashboard snapshot, adding a `timestamp_iso` convenience field inside each embedded record; Phase 5 exports and forwards the same fields under local record format names.
+
+### Schema and format index
+
+| Artifact | Version / name | Notes |
+|---|---|---|
+| Alert JSON line | `1.0` | Canonical `Alert::to_json_line()` record |
+| Baseline JSON | `1.0` | Learned access points |
+| SQLite history | `1` | `history_meta` records `history_schema = 1` and `alert_schema = 1.0` |
+| Dashboard snapshot | `1` | Embedded JSON in a self-contained local HTML file |
+| Integration records | `jsonl`, `cef`, `leef`, `splunk` | Deterministic encodings of alert schema `1.0` fields |
+| Local syslog framing | `<PRI>` + record | AF_UNIX `SOCK_DGRAM` only; local0 facility |
+| Scenario manifest | `1` | Generated offline scenario artefacts |
+| Validation suite manifest | `1` | Offline cases and golden alert files |
+| Release checksum manifest | `SHA256SUMS.txt` | Sorted `<hash>  <filename>` lines |
+
+Existing schema versions are not bumped by the dashboard or integrations.
 
 Each JSON Lines record is one object terminated by a newline.
 
@@ -111,6 +127,41 @@ Indexes: `alerts_timestamp_idx` on `(timestamp_ms DESC, id DESC)`, plus `alerts_
 Writes use parameterized `INSERT OR REPLACE`. Queries use parameterized `SELECT` with optional `rule`, `severity`, `bssid`, `ssid`, `since`, and `until` predicates, ordered newest first with an optional `LIMIT`. The `query` subcommand opens the database read-only. Alert files exported with `query --json` are byte-compatible with `json_log` JSON Lines records because both call `Alert::to_json_line()`.
 
 Retention is bounded by `history.max_rows`. Pruning deletes rows beyond that ceiling, ordered by `timestamp_ms` descending and row ID descending, so the newest alerts are retained.
+
+## Dashboard snapshot schema `1`
+
+Phase 4 writes one self-contained HTML file from SQLite history and/or JSONL alert files. The snapshot is embedded in `<script id="newa-data" type="application/json">` and uses `schema_version: "1"` (string). No HTTP request, external script, font, or stylesheet is needed; the browser reloads the local file for a fresh snapshot. There is no dashboard server socket.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | string | Snapshot layout version, currently `"1"` |
+| `title` | string | Operator-supplied `--title`, HTML-escaped in markup and JSON-escaped in data |
+| `generated_at` | string | ISO-8601 UTC generation time |
+| `refresh_seconds` | integer | Browser reload interval; `0` disables automatic refresh |
+| `source_count` | integer | Number of `--db` plus `--jsonl` inputs |
+| `severity_counts` | object | Counts by `INFO`, `LOW`, `MEDIUM`, `HIGH`, `CRITICAL` |
+| `alerts` | array | Alert schema `1.0` objects, newest first, each with an additional `timestamp_iso` string |
+| `access_points` | array | Per-AP aggregates used by the activity table |
+| `timeline` | array | Time buckets used by the alert timeline |
+
+Each `access_points` entry contains `bssid`, `ssid`, `alerts`, `last_seen`, `max_trust_score`, and `severity_counts`. Each `timeline` entry contains `start` (Unix milliseconds), `start_iso`, and `severity_counts`. The page renders KPI cards, severity distribution, AP bars, timeline buckets, and a filterable alert history from this data.
+
+Inputs are decoded strictly as alert schema `1.0`, filtered with the shared `HistoryFilter`, deduplicated by alert ID, sorted newest first, and capped by `--limit` (default 1000). All embedded user text is HTML- and JSON-escaped. The file is written atomically and chmodded to `0600`. No new `Alert` field is introduced; `timestamp_iso` is only a snapshot convenience derived from the existing `timestamp`.
+
+## Integration record formats
+
+Phase 5 exports and forwards the same versioned alerts in four local record formats. All are deterministic mappings of the alert schema `1.0` fields and do not change alert key order or introduce new alert fields.
+
+| Format name | Encoding | Notes |
+|---|---|---|
+| `jsonl` | One `Alert::to_json_line()` object per line | Byte-identical to JSONL history export and `query --json` |
+| `cef` | `CEF:0|notEvilWifianymore|passive-wids|1.0|<rule>|<severity>|<severity-number>|<extension>` | Pipe/equals/backslash escaping; CEF severity mapping `INFO=1`, `LOW=3`, `MEDIUM=5`, `HIGH=7`, `CRITICAL=10` |
+| `leef` | `LEEF:1.0|notEvilWifianymore|passive-wids|1.0|<rule>\t<extension>` | Tab-separated extension pairs with control characters escaped |
+| `splunk` | Space-separated `key=value` fields | Text values quoted and escaped; `time` is ISO-8601 UTC |
+
+The CEF/LEEF/Splunk extensions encode the existing alert fields: ID, rule, severity, timestamp, channel, band, BSSID, SSID, `src`, `dst`, RSSI, confidence, trust score, explanation, evidence reference, and recommended action. Names differ by format (for example CEF `cs1` for BSSID and LEEF `bssid`), but no payload, credential, or new field is added.
+
+`export` writes records to a file or stdout; file outputs are chmodded to `0600`. `forward --target file` uses the same local output behaviour, while `forward --target syslog` sends `<PRI>` plus the selected record over an AF_UNIX `SOCK_DGRAM` socket. `<PRI>` uses local0 facility (`16`) with severity codes `INFO=6`, `LOW=5`, `MEDIUM=4`, `HIGH=3`, `CRITICAL=2`. There is no HTTP, webhook, DNS, `AF_INET`, or `AF_INET6` transport. Live `monitor`/`replay` forwarding via `--forward-file`, `--forward-syslog`, and `--forward-format` is startup-only and is not rebuilt on `SIGHUP`.
 
 ## Baseline JSON schema `1.0`
 

@@ -99,6 +99,46 @@ jobs:
           grep -q '"passed_cases": 3' "${RUNNER_TEMP}/release-regression.json"
           grep -q '"failed_cases": 0' "${RUNNER_TEMP}/release-regression.json"
 
+      - name: Run local dashboard smoke check
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="build/Release/notevilwifianymore"
+          fixtures="tests/fixtures"
+          html="${RUNNER_TEMP}/release-dashboard.html"
+
+          # Use valid alert JSON Lines; alerts.json is a golden JSON array.
+          "$binary" dashboard \
+            --jsonl "$fixtures/attack-regression-alerts.jsonl" \
+            --refresh-seconds 0 \
+            --output "$html" > "${RUNNER_TEMP}/release-dashboard.log" 2>&1
+          test -s "$html"
+          grep -q 'newa-data' "$html"
+          test "$(stat -c '%a' "$html")" = "600"
+
+      - name: Run local integration smoke check
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="build/Release/notevilwifianymore"
+          fixtures="tests/fixtures"
+          source_path="$fixtures/attack-regression-alerts.jsonl"
+
+          "$binary" export \
+            --jsonl "$source_path" --format cef \
+            --output "${RUNNER_TEMP}/release-alerts.cef" > "${RUNNER_TEMP}/release-export.log" 2>&1
+          test -s "${RUNNER_TEMP}/release-alerts.cef"
+          grep -q '^CEF:0|notEvilWifianymore|passive-wids|1.0|' "${RUNNER_TEMP}/release-alerts.cef"
+          test "$(wc -l < "${RUNNER_TEMP}/release-alerts.cef")" -eq 14
+
+          "$binary" forward \
+            --jsonl "$source_path" --target file --format jsonl \
+            --output "${RUNNER_TEMP}/release-forwarded.jsonl" > "${RUNNER_TEMP}/release-forward.log" 2>&1
+          test -s "${RUNNER_TEMP}/release-forwarded.jsonl"
+          grep -q '"schema_version":"1.0"' "${RUNNER_TEMP}/release-forwarded.jsonl"
+          test "$(wc -l < "${RUNNER_TEMP}/release-forwarded.jsonl")" -eq 14
+          grep -q '0 failure(s)' "${RUNNER_TEMP}/release-forward.log"
+
       - name: Build deterministic release archives
         shell: bash
         run: |
@@ -155,6 +195,7 @@ jobs:
             printf '# notEvilWifianymore %s\n\n' "$release_version"
             printf '%s\n\n' 'A strictly passive 802.11 wireless intrusion detection system.'
             printf '%s\n\n' 'No TX, injection, replay generation, deauthentication generation, credential cracking, or payload parsing.'
+            printf '%s\n\n' 'No external network egress, HTTP/webhook/DNS clients, AF_INET/AF_INET6 forwarding, or dashboard server; local files, stdout and AF_UNIX syslog are the only outputs.'
             printf '%s\n\n' '## Artifacts'
             printf '%s\n' "- \`notevilwifianymore-${release_version}-source.tar.gz\` - complete source tree."
             printf '%s\n' "- \`notevilwifianymore-${release_version}-linux-x86_64.tar.gz\` - Release binary, docs, license, and example config."
@@ -164,6 +205,8 @@ jobs:
             printf '%s\n' '- Full CTest suite passed, including packaging tests.'
             printf '%s\n' '- Sandboxed offline replay smoke check passed.'
             printf '%s\n' '- Offline validation benchmark and regression smoke checks passed.'
+            printf '%s\n' '- Local dashboard HTML smoke check passed (embedded newa-data, no external resources).'
+            printf '%s\n' '- Local integration CEF export and JSONL file-forward smoke checks passed with no network.'
             printf '%s\n' '- Archives were rebuilt deterministically and SHA256SUMS.txt was verified.'
             printf '%s\n' '- AUR source checksum matches the published source archive.'
             printf '\n%s\n' 'Arch packaging metadata is available under `packaging/arch/`.'

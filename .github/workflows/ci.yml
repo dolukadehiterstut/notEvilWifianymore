@@ -240,6 +240,103 @@ jobs:
             "$(grep -o '"passed_cases": [0-9]*' "$tmp_dir-regression.json" | cut -d' ' -f2)" \
             "$(grep -o '"failed_cases": [0-9]*' "$tmp_dir-regression.json" | cut -d' ' -f2)"
 
+  dashboard-smoke:
+    name: Local dashboard smoke
+    runs-on: ubuntu-24.04
+    env:
+      CC: gcc
+      CXX: g++
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config \
+            libpcap-dev libnl-3-dev libnl-genl-3-dev libyaml-cpp-dev \
+            nlohmann-json3-dev libsqlite3-dev libseccomp-dev \
+            libgtest-dev libspdlog-dev
+
+      - name: Configure and build
+        run: |
+          cmake --preset Release
+          cmake --build --preset Release --parallel
+
+      - name: Generate self-contained dashboard from alert JSONL
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="build/Release/notevilwifianymore"
+          fixtures="tests/fixtures"
+          tmp_dir="${RUNNER_TEMP}/newa-dashboard-smoke"
+          mkdir -p "$tmp_dir"
+          html="$tmp_dir/dashboard.html"
+
+          # alerts.json is a pretty-printed golden array; the .jsonl fixture
+          # contains valid Alert::to_json_line() records for --jsonl.
+          "$binary" dashboard \
+            --jsonl "$fixtures/attack-regression-alerts.jsonl" \
+            --title "CI dashboard" --refresh-seconds 0 \
+            --output "$html" > "$tmp_dir/dashboard.log" 2>&1
+          test -s "$html"
+          grep -q 'newa-data' "$html"
+          test "$(stat -c '%a' "$html")" = "600"
+          printf 'dashboard bytes: %s\n' "$(wc -c < "$html")"
+
+  integration-smoke:
+    name: Local integration smoke
+    runs-on: ubuntu-24.04
+    env:
+      CC: gcc
+      CXX: g++
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config \
+            libpcap-dev libnl-3-dev libnl-genl-3-dev libyaml-cpp-dev \
+            nlohmann-json3-dev libsqlite3-dev libseccomp-dev \
+            libgtest-dev libspdlog-dev
+
+      - name: Configure and build
+        run: |
+          cmake --preset Release
+          cmake --build --preset Release --parallel
+
+      - name: Export and forward alerts locally
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="build/Release/notevilwifianymore"
+          fixtures="tests/fixtures"
+          tmp_dir="${RUNNER_TEMP}/newa-integration-smoke"
+          mkdir -p "$tmp_dir"
+          source_path="$fixtures/attack-regression-alerts.jsonl"
+
+          "$binary" export \
+            --jsonl "$source_path" --format cef \
+            --output "$tmp_dir/alerts.cef" > "$tmp_dir/export.log" 2>&1
+          test -s "$tmp_dir/alerts.cef"
+          grep -q '^CEF:0|notEvilWifianymore|passive-wids|1.0|' "$tmp_dir/alerts.cef"
+          test "$(wc -l < "$tmp_dir/alerts.cef")" -eq 14
+
+          "$binary" forward \
+            --jsonl "$source_path" --target file --format jsonl \
+            --output "$tmp_dir/forwarded.jsonl" > "$tmp_dir/forward.log" 2>&1
+          test -s "$tmp_dir/forwarded.jsonl"
+          grep -q '"schema_version":"1.0"' "$tmp_dir/forwarded.jsonl"
+          test "$(wc -l < "$tmp_dir/forwarded.jsonl")" -eq 14
+          grep -q '0 failure(s)' "$tmp_dir/forward.log"
+          printf 'export lines: %s; forwarded lines: %s\n' \
+            "$(wc -l < "$tmp_dir/alerts.cef")" \
+            "$(wc -l < "$tmp_dir/forwarded.jsonl")"
+
   packaging-smoke:
     name: Packaging smoke
     runs-on: ubuntu-24.04

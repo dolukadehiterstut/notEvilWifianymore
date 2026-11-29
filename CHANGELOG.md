@@ -2,6 +2,56 @@
 
 All notable changes to `notEvilWifianymore` are documented here. The project follows semantic versioning for the package version; phase headings describe increments within `0.1.0`.
 
+## Phase 5 - 2026-11-29
+
+Local alert integrations: deterministic export formats, local forwarding, and startup-only live sinks. No live-capture, radio, detector, or alert-schema behavior changed.
+
+### Added
+
+- `newa::alert` strict JSON decoder and shared source loader in `include/newa/alert/alert_io.hpp` and `src/alert/alert_io.cpp`. It accepts only alert schema `1.0` objects with all expected fields, loads one or more read-only SQLite history files and/or JSONL alert files, applies the shared `HistoryFilter`, deduplicates by alert ID, and returns the newest alerts first.
+- `newa::integrations` module in `include/newa/integrations/integrations.hpp` and `src/integrations/integrations.cpp` with deterministic `jsonl`, `cef`, `leef`, and `splunk` encodings of the existing alert `1.0` fields. `jsonl` output is byte-identical to `Alert::to_json_line()`.
+- Top-level `export` subcommand with repeatable `--db`/`--jsonl`, the shared filters (`--rule`, `--severity`, `--bssid`, `--ssid`, `--since`, `--until`), `--limit` (default 1000), `--format jsonl|cef|leef|splunk` (default `jsonl`), and required `--output PATH|-`. File output is created with mode `0600`.
+- Top-level `forward` subcommand with the same sources, filters, and limit, `--target file|syslog` (default `file`), `--format`, file `--output PATH|-`, and syslog `--socket AF_UNIX_PATH`. Syslog records are `<PRI>` framing plus the selected structured payload over AF_UNIX `SOCK_DGRAM`; no HTTP/webhook/DNS/`AF_INET`/`AF_INET6` egress exists.
+- Startup-only `--forward-file`, `--forward-syslog`, and `--forward-format` options for `monitor`/`replay`, enabling the same local forwarder sink at runtime. Forwarding sinks are not rebuilt on `SIGHUP`.
+- Eight GoogleTest cases in `tests/test_phase5.cpp` covering strict alert decoding, source loading/dedup/filtering, deterministic structured encodings, file forwarding, local AF_UNIX datagram forwarding, integration CLI parsing, option rejection, and live-forwarding CLI parsing.
+- `integration-smoke` CI job and matching release-workflow smoke check, plus integration documentation in `README.md`, `docs/ARCHITECTURE.md`, `docs/SCHEMA.md`, `docs/RELEASING.md`, `CONTRIBUTING.md`, `SECURITY.md`, and the pull request template.
+
+### Changed
+
+- Expected CTest count increased from 99 to **107/107** (106 GoogleTest cases plus the packaging `unittest` suite); the count before Phase 4 was 95/95 (94 + 1), so the overall change is 95 -> 107.
+- Version/phase line, status table, CLI reference, source map, schemas, smoke checks, and release notes now describe Phase 5 integrations.
+- Earlier changelog lines that called a dashboard a future phase are historical statements about their respective phases; Phase 4 delivered the dashboard and Phase 5 adds local integrations.
+
+### Non-goals
+
+- No TX, injection, live replay generation, deauthentication generation, credential cracking, or payload parsing was added.
+- No external network calls, webhook/HTTP clients, DNS lookups, `AF_INET`/`AF_INET6` sockets, or listening sockets were added. AF_UNIX local syslog is the only socket-based output.
+- Alert schema `1.0` keeps its key order and gains no fields; history schema `1`, baseline schema `1.0`, dashboard snapshot schema `1`, and all runtime detector behavior are unchanged.
+
+## Phase 4 - 2026-11-29
+
+File-only dashboard: a static, self-contained local HTML snapshot generated from SQLite history and/or JSONL alerts. No live-capture, radio, detector, or alert-schema behavior changed.
+
+### Added
+
+- `newa::dashboard` module in `include/newa/dashboard/dashboard.hpp` and `src/dashboard/dashboard.cpp` that builds a self-contained HTML report with embedded schema-`1` JSON, inline CSS/JS, and no external URLs, scripts, fonts, or network calls.
+- Top-level `dashboard` subcommand with repeatable `--db`/`--jsonl`, shared filters (`--rule`, `--severity`, `--bssid`, `--ssid`, `--since`, `--until`), `--limit` (default 1000), required `--output <html>`, `--title`, and `--refresh-seconds` (default 30, `0` disables). The browser reloads the local file for "live" snapshots; no dashboard server is started.
+- Dashboard views: KPI cards, severity distribution, AP activity table with bars, alert timeline buckets, and a filterable alert history. Embedded user text is HTML- and JSON-escaped; output is atomic and created with mode `0600`.
+- Four GoogleTest cases in `tests/test_phase4.cpp` covering dashboard CLI parsing, input/refresh validation, embedded snapshot generation with escaping and restricted permissions, and invalid-JSONL/empty-snapshot handling.
+- `dashboard-smoke` CI job and matching release-workflow smoke check, plus dashboard documentation in `README.md`, `docs/ARCHITECTURE.md`, `docs/SCHEMA.md`, `docs/RELEASING.md`, `CONTRIBUTING.md`, `SECURITY.md`, and the pull request template.
+
+### Changed
+
+- Expected CTest count increased from 95 to 99; Phase 5 later raised it to 107/107 (106 GoogleTest cases plus the packaging `unittest` suite).
+- Status, CLI reference, architecture data flow, schemas, smoke checks, and release notes now describe the file-only dashboard.
+- Historical "dashboard not implemented" statements in earlier phase entries remain as written because they describe those phases; the Phase 3D roadmap wording is now superseded by Phase 4.
+
+### Non-goals
+
+- No TX, injection, live replay generation, deauthentication generation, credential cracking, or payload parsing was added.
+- No dashboard server, listener, external URL, script, font, network call, or telemetry was added.
+- Alert schema `1.0`, baseline schema `1.0`, history schema `1`, scenario manifest schema `1`, validation suite manifest schema `1`, and live detector behavior are unchanged.
+
 ## Phase 3D - 2026-11-28
 
 Arch Linux packaging, reproducible release archives, and release checksum verification. No live-capture, radio, detector, or schema behavior changed.
